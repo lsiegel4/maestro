@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { relativeTime } from "./time";
+import { relativeTime, untilTime } from "./time";
 
 describe("relativeTime", () => {
   const now = new Date(2026, 11, 12, 15, 0).getTime();
@@ -16,5 +16,14 @@ describe("relativeTime", () => {
     expect(relativeTime(new Date(2026, 11, 8, 9, 0).getTime(), now)).toBe("Tuesday");
     expect(relativeTime(new Date(2026, 2, 3, 9, 0).getTime(), now)).toBe("Mar 3");
     expect(relativeTime(new Date(2025, 2, 3, 9, 0).getTime(), now)).toBe("Mar 3, 2025");
+  });
+});
+
+describe("untilTime", () => {
+  const now = new Date(2026, 11, 12, 15, 0).getTime();
+  it("counts calendar days ahead", () => {
+    expect(untilTime(new Date(2026, 11, 12, 22, 0).getTime(), now)).toBe("later today");
+    expect(untilTime(new Date(2026, 11, 13, 1, 0).getTime(), now)).toBe("tomorrow");
+    expect(untilTime(new Date(2026, 11, 16, 9, 0).getTime(), now)).toBe("in 4 days");
   });
 });

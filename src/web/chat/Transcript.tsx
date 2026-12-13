@@ -9,7 +9,7 @@ import { Markdown } from "../lib/markdown";
 import { retryLastTurn } from "../store/actions";
 import { segmentsOf, selectAwaitingReply } from "../store/derive";
 import { useStore } from "../store/store";
-import { BoardChip, Choices, InteractiveBlock, SkillsNote } from "./blocks";
+import { BoardChip, Choices, InteractiveBlock, RememberNote, SkillsNote } from "./blocks";
 import { useStickToBottom } from "./hooks";
 import { DownIcon } from "./icons";
 
@@ -95,6 +95,8 @@ function SegmentBlock({ seg, m, isLast }: { seg: BlockSegment; m: ChatMessage; i
       return isLast && seg.closed ? <Choices body={seg.body} disabled={m.status === "streaming"} /> : null;
     case "skills":
       return seg.closed ? <SkillsNote body={seg.body} /> : null;
+    case "remember":
+      return seg.closed && !seg.truncated ? <RememberNote body={seg.body} /> : null;
   }
 }
 
@@ -114,21 +116,28 @@ function ReplyError({ error, canRetry }: { error?: string; canRetry: boolean }) 
   );
 }
 
-/** Before the first token: a blinking caret, then a quiet note if it takes a while. */
+const WAIT_NOTES = ["Thinking it over", "Planning the next step", "Still thinking. Press Esc to stop."];
+
+/**
+ * Before the first token: a blinking caret, then a quiet note. The note appears as soon as
+ * the model starts reasoning (so the pause reads as deliberate), or after a while regardless.
+ */
 function WaitingLine() {
+  const thinking = useStore((s) => !!(s.currentId && s.status[s.currentId]?.thinking));
   const [stage, setStage] = useState(0);
   useEffect(() => {
-    const a = setTimeout(() => setStage(1), 2500);
-    const b = setTimeout(() => setStage(2), 20000);
-    return () => {
-      clearTimeout(a);
-      clearTimeout(b);
-    };
+    const timers = [setTimeout(() => setStage(1), 2500), setTimeout(() => setStage(2), 8000), setTimeout(() => setStage(3), 20000)];
+    return () => timers.forEach(clearTimeout);
   }, []);
+  const shown = Math.max(stage, thinking ? 1 : 0);
   return (
     <p className="waiting">
       {CARET}
-      {stage > 0 && <span className="waiting-note">{stage === 1 ? "Thinking it over" : "Still thinking. Press Esc to stop."}</span>}
+      {shown > 0 && (
+        <span className="waiting-note" key={shown}>
+          {WAIT_NOTES[shown - 1]}
+        </span>
+      )}
     </p>
   );
 }

@@ -1,7 +1,8 @@
 // Sessions, turns and the pool of warm Claude Code processes. Transport-agnostic: the
 // WebSocket layer hands in parsed ClientMsgs and a broadcast function.
 import { randomUUID } from "node:crypto";
-import { plainText } from "../shared/blocks.js";
+import { parseSegments, plainText } from "../shared/blocks.js";
+import { parseRememberCards, REVIEW_BATCH } from "../shared/review.js";
 import {
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -14,7 +15,9 @@ import {
   type ServerMsg,
 } from "../shared/protocol.js";
 import { Store, toSummary, type SessionRow } from "./db.js";
-import { TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
+import type { LearningPref } from "../shared/prefs.js";
+import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
+import { gradeCard, newCardState } from "./review.js";
 import { PNG_DATA_URL } from "./validate.js";
 import { childEnv, detectClaudeCode, INSTALL_HINT, startLogin, type ClaudeDetection, type LoginHandle } from "./providers/claude-code.js";
 import { ClaudeProcess, type ExitInfo, type UserContent } from "./providers/claude-process.js";
@@ -48,6 +51,8 @@ interface Turn {
   failure: FailureInfo;
   retried: boolean;
   usage?: TurnUsage;
+  /** The model is reasoning before its first visible text. */
+  thinking?: boolean;
   /** Text received but not yet broadcast (deltas arriving in the same tick are coalesced). */
   pending: string;
   flushQueued: boolean;
@@ -72,6 +77,9 @@ type Reply = (msg: ServerMsg) => void;
 export class MaestroService {
   private store: Store;
   private runtimes = new Map<string, Runtime>();
+  /** The student's tool picks (from the browser), and per chat the picks it was last told about. */
+  private more: LearningPref[] = [];
+  private moreSent = new Map<string, string>();
   /** A started, unused process with a fresh Claude session id, adopted by the next new session
    *  with the same model/effort so the opening message skips process startup (~1s). */
   private spare?: { proc: ClaudeProcess; claudeSessionId: string; owner: { id: string | null } };
@@ -153,6 +161,7 @@ export class MaestroService {
       case "hello":
         reply({ t: "providers", providers: await this.providers() });
         reply({ t: "sessions", sessions: this.summaries() });
+        reply(this.reviewStatus());
         void this.ensureSpare();
         return;
       case "providers.refresh":
@@ -174,6 +183,20 @@ export class MaestroService {
         return this.interrupt(msg.sessionId);
       case "turn.retry":
         return this.retryTurn(msg.sessionId, reply);
+      case "prefs.set":
+        this.more = msg.more;
+        return;
+      case "review.check":
+        return reply(this.reviewStatus());
+      case "review.start":
+        return reply({ t: "review.cards", cards: this.store.dueCards(Date.now(), REVIEW_BATCH) });
+      case "review.grade": {
+        const state = this.store.cardState(msg.cardId);
+        if (!state) return;
+        const next = gradeCard(state, msg.rating, Date.now());
+        this.store.updateCard(msg.cardId, next.state, next.due);
+        return this.opts.broadcast(this.reviewStatus());
+      }
     }
   }
 
@@ -193,7 +216,7 @@ export class MaestroService {
 
   private emitStatus(sessionId: string): void {
     const rt = this.runtimes.get(sessionId);
-    this.opts.broadcast({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn });
+    this.opts.broadcast({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn, thinking: rt?.turn?.thinking });
   }
 
   // ---- sessions ----
@@ -240,7 +263,7 @@ export class MaestroService {
     }
     reply({ t: "session.state", session: toSummary(row), messages });
     const rt = this.runtimes.get(sessionId);
-    reply({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn });
+    reply({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn, thinking: rt?.turn?.thinking });
     await this.prewarm(sessionId);
   }
 
@@ -269,8 +292,28 @@ export class MaestroService {
       void rt.proc?.kill();
       this.runtimes.delete(sessionId);
     }
+    this.moreSent.delete(sessionId);
     this.store.deleteSession(sessionId);
     this.broadcastSessions();
+    this.opts.broadcast(this.reviewStatus());
+  }
+
+  private reviewStatus(): ServerMsg {
+    return { t: "review.status", ...this.store.reviewCounts(Date.now()) };
+  }
+
+  /** Files the recall cards from a finished reply's <remember> blocks into the review queue. */
+  private saveCards(sessionId: string, text: string, title: string): void {
+    const now = Date.now();
+    let added = 0;
+    for (const seg of parseSegments(text, true)) {
+      if (seg.kind !== "block" || seg.tag !== "remember" || !seg.closed || seg.truncated) continue;
+      const topic = (typeof seg.attrs.topic === "string" ? seg.attrs.topic.trim().slice(0, 120) : "") || title;
+      for (const c of parseRememberCards(seg.body)) {
+        if (this.store.addCard({ id: randomUUID(), sessionId, topic, ...c, ...newCardState(now), createdAt: now })) added++;
+      }
+    }
+    if (added) this.opts.broadcast(this.reviewStatus());
   }
 
   // ---- processes ----
@@ -399,11 +442,16 @@ export class MaestroService {
     const rt = this.runtime(sessionId);
     if (rt.turn) return reply({ t: "error", message: BUSY_MESSAGE, sessionId });
 
-    let content: UserContent = text;
+    // The student's tool picks ride along only when they changed since this chat last heard them.
+    const moreKey = this.more.join(",");
+    const note = moreKey !== (this.moreSent.get(sessionId) ?? "") ? preferenceNote(this.more) : "";
+    const sent = note ? (text.trim() ? `${text}\n\n${note}` : note) : text;
+
+    let content: UserContent = sent;
     const png = meta?.image ? PNG_DATA_URL.exec(meta.image) : null;
     if (png) {
       content = [{ type: "image", source: { type: "base64", media_type: "image/png", data: png[1]! } }];
-      if (text.trim()) content.push({ type: "text", text });
+      if (sent.trim()) content.push({ type: "text", text: sent });
     }
 
     const now = Date.now();
@@ -423,6 +471,7 @@ export class MaestroService {
     const proc = this.ensureProcess(row);
     const turn: Turn = { proc, tutor, content, sentAt: performance.now(), sawInit: false, interruptRequested: false, failure: {}, retried: false, pending: "", flushQueued: false };
     rt.turn = turn;
+    this.moreSent.set(sessionId, moreKey);
     this.emitStatus(sessionId);
     if (!proc.send(content)) this.finishTurn(sessionId, "error", CRASH_MESSAGE);
   }
@@ -455,7 +504,14 @@ export class MaestroService {
         turn.sawInit = true;
         if (!proc.resume) this.markStarted(sessionId, true);
         return;
+      case "thinking":
+        if (turn.firstTokenAt === undefined && !turn.thinking) {
+          turn.thinking = true;
+          this.emitStatus(sessionId);
+        }
+        return;
       case "text":
+        turn.thinking = false;
         turn.firstTokenAt ??= performance.now();
         turn.tutor.text += ev.text;
         turn.pending += ev.text;
@@ -546,9 +602,11 @@ export class MaestroService {
 
     turn.tutor.status = status;
     if (error) turn.tutor.error = error;
-    if (this.store.getSession(sessionId)) {
+    const saved = this.store.getSession(sessionId);
+    if (saved) {
       this.store.saveMessage(turn.tutor);
       this.store.updateSession(sessionId, { updatedAt: Date.now() });
+      this.saveCards(sessionId, turn.tutor.text, saved.title);
     }
     const end = performance.now();
     const timing = { ttftMs: turn.firstTokenAt ? Math.round(turn.firstTokenAt - turn.sentAt) : undefined, totalMs: Math.round(end - turn.sentAt) };

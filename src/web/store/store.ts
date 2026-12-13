@@ -15,6 +15,8 @@ import {
   type ServerMsg,
   type SessionSummary,
 } from "../../shared/protocol";
+import { normalizePrefs, type LearningPref } from "../../shared/prefs";
+import type { ReviewCard } from "../../shared/review";
 import type { ConnState } from "../lib/socket";
 import { load } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
@@ -51,7 +53,7 @@ export interface State {
   messages: Record<string, ChatMessage>;
   /** Optimistic student message, shown until the server echoes it. */
   pending: Pending | null;
-  status: Record<string, { warm: boolean; busy: boolean }>;
+  status: Record<string, { warm: boolean; busy: boolean; thinking?: boolean }>;
   notice: Notice | null;
   /** Settings for the next new session (start screen). */
   draft: Settings;
@@ -60,11 +62,18 @@ export interface State {
   /** Bumped when a chip asks the board panel to show itself (expands it on narrow screens). */
   boardTick: number;
   skillsOpen: boolean;
+  /** Tools and techniques the student asked to see more of. */
+  more: LearningPref[];
+  /** Spaced review queue counts (null until the server reports them). */
+  review: { due: number; total: number; nextDue: number | null } | null;
+  /** The cards of a review sitting in progress (null when not reviewing). */
+  reviewCards: ReviewCard[] | null;
   /** Bumped whenever a tutor reply in the current session finishes. */
   lastDone: { messageId: string; status: MessageStatus; n: number } | null;
 }
 
 export const SETTINGS_KEY = "maestro.settings";
+export const MORE_KEY = "maestro.more";
 
 function initialDraft(): Settings {
   const saved = load<Partial<Settings>>(SETTINGS_KEY, {});
@@ -92,6 +101,9 @@ export function initialState(): State {
     boardPin: null,
     boardTick: 0,
     skillsOpen: false,
+    more: normalizePrefs(load<unknown>(MORE_KEY, [])),
+    review: null,
+    reviewCards: null,
     lastDone: null,
   };
 }
@@ -201,7 +213,7 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
     }
 
     case "session.status":
-      return { status: { ...s.status, [msg.sessionId]: { warm: msg.warm, busy: msg.busy } } };
+      return { status: { ...s.status, [msg.sessionId]: { warm: msg.warm, busy: msg.busy, thinking: msg.thinking } } };
 
     case "message.added": {
       const m = msg.message;
@@ -234,6 +246,12 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
         lastDone: { messageId: m.id, status: msg.status, n: (s.lastDone?.n ?? 0) + 1 },
       };
     }
+
+    case "review.status":
+      return { review: { due: msg.due, total: msg.total, nextDue: msg.nextDue } };
+
+    case "review.cards":
+      return { reviewCards: msg.cards };
 
     case "error": {
       if (msg.sessionId && msg.sessionId !== s.currentId && !s.creating) return null;

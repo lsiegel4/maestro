@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dbPath } from "./config.js";
 import { Store, toSummary, type SessionRow } from "./db.js";
+import { gradeCard, newCardState } from "./review.js";
 
 let home: string;
 let store: Store;
@@ -68,5 +69,41 @@ describe("Store", () => {
     store.close();
     store = new Store(dbPath());
     expect(store.getSession("c")?.claudeSessionId).toBe("claude-c");
+  });
+});
+
+describe("review cards", () => {
+  const DAY = 86_400_000;
+  const add = (id: string, front: string, now = 5000) =>
+    store.addCard({ id, sessionId: "s1", topic: "Buoyancy", front, back: "less dense", ...newCardState(now), createdAt: now });
+
+  it("adds new cards due now, skips repeats in a chat, and cascades with the chat", () => {
+    store.createSession(session("s1", 1));
+    expect(add("c1", "Why does ice float?")).toBe(true);
+    expect(add("c2", "Why does ice float?")).toBe(false);
+    expect(add("c3", "What is density?")).toBe(true);
+    expect(store.reviewCounts(10_000)).toEqual({ due: 2, total: 2, nextDue: null });
+    expect(store.dueCards(10_000, 1).map((c) => c.id)).toHaveLength(1);
+    store.deleteSession("s1");
+    expect(store.reviewCounts(10_000)).toEqual({ due: 0, total: 0, nextDue: null });
+  });
+
+  it("schedules a remembered card days out and a forgotten one sooner", () => {
+    store.createSession(session("s1", 1));
+    const now = Date.UTC(2026, 11, 12);
+    add("c1", "Q1", now);
+    add("c2", "Q2", now);
+    const good = gradeCard(store.cardState("c1")!, 3, now);
+    const again = gradeCard(store.cardState("c2")!, 1, now);
+    store.updateCard("c1", good.state, good.due);
+    store.updateCard("c2", again.state, again.due);
+    expect(good.due - now).toBeGreaterThanOrEqual(DAY);
+    expect(again.due).toBeLessThan(good.due);
+    const counts = store.reviewCounts(now);
+    expect(counts.due).toBe(0);
+    expect(counts.nextDue).toBe(again.due);
+    // A second success pushes the card further out.
+    const good2 = gradeCard(good.state, 3, good.due);
+    expect(good2.due - good.due).toBeGreaterThan(good.due - now);
   });
 });

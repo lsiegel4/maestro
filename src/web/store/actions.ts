@@ -7,7 +7,9 @@ import { connection } from "../lib/socket";
 import { load, save } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
 import { lastMessage } from "./derive";
-import { applyDeltas, dispatch, makeNotice, SETTINGS_KEY, useStore, type Pending, type Retry } from "./store";
+import { normalizePrefs, type LearningPref } from "../../shared/prefs";
+import type { ReviewRating } from "../../shared/review";
+import { applyDeltas, dispatch, makeNotice, MORE_KEY, SETTINGS_KEY, useStore, type Pending, type Retry } from "./store";
 
 const LAST_SESSION_KEY = "maestro.lastSession";
 
@@ -81,9 +83,11 @@ export function startConnection(): void {
       });
     },
     onOpen() {
+      const s = useStore.getState();
+      // The server keeps the student's tool picks in memory: tell it before anything else.
+      connection.send({ t: "prefs.set", more: s.more });
       // Resync the open chat (we may have missed deltas while disconnected).
-      const id = useStore.getState().currentId;
-      if (id) connection.send({ t: "session.open", sessionId: id });
+      if (s.currentId) connection.send({ t: "session.open", sessionId: s.currentId });
     },
   });
 }
@@ -236,4 +240,35 @@ export function showBoard(key: string | null): void {
 
 export function setSkillsOpen(open: boolean): void {
   useStore.setState({ skillsOpen: open });
+}
+
+// ---------------------------------------------------------------- learning picks
+
+/** Star or unstar a tool the student wants to see more of. Applies from their next message. */
+export function toggleMore(id: LearningPref): void {
+  const cur = useStore.getState().more;
+  const more = normalizePrefs(cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id]);
+  useStore.setState({ more });
+  save(MORE_KEY, more);
+  connection.send({ t: "prefs.set", more });
+}
+
+// ---------------------------------------------------------------- spaced review
+
+/** Due counts change with the clock: ask again whenever the start screen shows. */
+export function checkReview(): void {
+  connection.send({ t: "review.check" });
+}
+
+export function startReview(): void {
+  send({ t: "review.start" });
+}
+
+export function gradeReviewCard(cardId: string, rating: ReviewRating): void {
+  send({ t: "review.grade", cardId, rating });
+}
+
+export function endReview(): void {
+  useStore.setState({ reviewCards: null });
+  checkReview();
 }

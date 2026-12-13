@@ -12,7 +12,7 @@ renderers (`src/web/board`, `src/web/blocks`). Change all three together.
 
 - A block opens with a line that is exactly `<tag attr="value" ...>` and closes with
   a line that is exactly `</tag>`. Leading/trailing whitespace on those lines is ignored.
-- Known tags: `board`, `explainer`, `quiz`, `exercise`, `choices`, `skills`.
+- Known tags: `board`, `explainer`, `quiz`, `exercise`, `choices`, `skills`, `remember`.
   Anything else is plain text.
 - Text outside blocks is light Markdown: paragraphs, `**bold**`, `*italic*`,
   `` `code` ``, fenced code blocks, `-` lists, inline math `$...$`, display math `$$...$$`.
@@ -137,4 +137,20 @@ Density = 2
 Hydrogen bonding = 1
 Archimedes' principle = 0
 </skills>
+```
+
+## `<remember>`
+
+Recall cards for spaced review, as `Q:` / `A:` line pairs (a line without a prefix
+continues the field above). The tutor adds one right after the student works out a
+key idea; the answer is the student's own conclusion. The transcript shows only
+"Saved for review" with the question. Cards are stored locally (SQLite), scheduled
+with FSRS (day-level intervals), offered on the start screen as a short warm-up,
+and deleted with their chat. A question repeated in the same chat is not added twice.
+
+```
+<remember topic="Buoyancy">
+Q: Why does ice float on water?
+A: Ice is less dense than liquid water, so it displaces its own weight before fully sinking.
+</remember>
 ```

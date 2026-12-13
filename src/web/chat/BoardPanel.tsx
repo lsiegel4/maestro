@@ -103,6 +103,7 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
             live={shown.live}
             inkEnabled={ink}
             onInkChange={setHasInk}
+            fill
           />
         </div>
         <div className="board-tools">
