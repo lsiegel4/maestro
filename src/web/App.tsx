@@ -4,7 +4,7 @@ import { BoardPanel } from "./chat/BoardPanel";
 import { ChatsRail } from "./chat/ChatsRail";
 import { Composer } from "./chat/Composer";
 import { Header } from "./chat/Header";
-import { NARROW_QUERY, useMediaQuery } from "./chat/hooks";
+import { MID_QUERY, NARROW_QUERY, useMediaQuery } from "./chat/hooks";
 import { Connecting, Onboarding } from "./chat/Onboarding";
 import { StartScreen } from "./chat/StartScreen";
 import { describeReply, Transcript } from "./chat/Transcript";
@@ -25,15 +25,35 @@ export function App() {
 
 function Shell() {
   const narrow = useMediaQuery(NARROW_QUERY);
+  const mid = useMediaQuery(MID_QUERY);
   const [wideRail, setWideRail] = useState(() => load<boolean>(RAIL_KEY, true));
   const [narrowRail, setNarrowRail] = useState(false);
-  const railOpen = narrow ? narrowRail : wideRail;
   const inSession = useStore((s) => !!s.currentId || !!s.creating);
   const hasBoard = useStore(selectHasBoard);
+  const boardShown = inSession && hasBoard;
+
+  // On mid-size screens the rail steps aside while a board is up, so the board
+  // gets the width. Reopening it by hand wins until the board goes away.
+  const autoHide = mid && boardShown;
+  const [keepRail, setKeepRail] = useState(false);
+  useEffect(() => {
+    if (!boardShown) setKeepRail(false);
+  }, [boardShown]);
+  const railOpen = narrow ? narrowRail : wideRail && (!autoHide || keepRail);
 
   const toggleRail = () => {
     if (narrow) setNarrowRail(!narrowRail);
-    else {
+    else if (autoHide) {
+      // Only for while this board is up; the saved preference stays as it was.
+      if (railOpen) setKeepRail(false);
+      else {
+        setKeepRail(true);
+        if (!wideRail) {
+          setWideRail(true);
+          save(RAIL_KEY, true);
+        }
+      }
+    } else {
       setWideRail(!wideRail);
       save(RAIL_KEY, !wideRail);
     }

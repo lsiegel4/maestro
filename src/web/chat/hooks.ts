@@ -102,6 +102,8 @@ export function useMediaQuery(query: string): boolean {
 }
 
 export const NARROW_QUERY = "(max-width: 899px)";
+/** Below this width a board beside the chats rail is too small to read, so the rail steps aside. */
+export const MID_QUERY = "(max-width: 1499px)";
 
 /** Current time, refreshed every `ms` (for relative timestamps). */
 export function useNow(ms: number): number {
