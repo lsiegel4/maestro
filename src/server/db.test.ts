@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dbPath } from "./config.js";
 import { Store, toSummary, type SessionRow } from "./db.js";
-import { gradeCard, newCardState } from "./review.js";
+import { firstDue, gradeCard, newCardState } from "./review.js";
 
 let home: string;
 let store: Store;
@@ -77,15 +77,25 @@ describe("review cards", () => {
   const add = (id: string, front: string, now = 5000) =>
     store.addCard({ id, sessionId: "s1", topic: "Buoyancy", front, back: "less dense", ...newCardState(now), createdAt: now });
 
-  it("adds new cards due now, skips repeats in a chat, and cascades with the chat", () => {
+  it("adds new cards due the next study day, skips repeats in a chat, and cascades with the chat", () => {
     store.createSession(session("s1", 1));
     expect(add("c1", "Why does ice float?")).toBe(true);
     expect(add("c2", "Why does ice float?")).toBe(false);
     expect(add("c3", "What is density?")).toBe(true);
-    expect(store.reviewCounts(10_000)).toEqual({ due: 2, total: 2, nextDue: null });
-    expect(store.dueCards(10_000, 1).map((c) => c.id)).toHaveLength(1);
+    const tomorrow = firstDue(5000);
+    expect(store.reviewCounts(10_000)).toEqual({ due: 0, total: 2, nextDue: tomorrow });
+    expect(store.reviewCounts(tomorrow)).toEqual({ due: 2, total: 2, nextDue: null });
+    expect(store.dueCards(tomorrow, 1).map((c) => c.id)).toHaveLength(1);
     store.deleteSession("s1");
-    expect(store.reviewCounts(10_000)).toEqual({ due: 0, total: 0, nextDue: null });
+    expect(store.reviewCounts(tomorrow)).toEqual({ due: 0, total: 0, nextDue: null });
+  });
+
+  it("starts a new study day at 4 a.m. local time", () => {
+    const at = (day: number, h: number, m = 0) => new Date(2026, 11, day, h, m).getTime();
+    expect(firstDue(at(12, 15))).toBe(at(13, 4)); // afternoon: tomorrow morning
+    expect(firstDue(at(12, 23, 30))).toBe(at(13, 4)); // late night: still after the sleep
+    expect(firstDue(at(13, 2))).toBe(at(13, 4)); // 2 a.m. belongs to the day before
+    expect(firstDue(at(13, 4))).toBe(at(14, 4));
   });
 
   it("schedules a remembered card days out and a forgotten one sooner", () => {
