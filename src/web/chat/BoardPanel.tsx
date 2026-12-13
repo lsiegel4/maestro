@@ -76,6 +76,14 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
     }
   }
 
+  const showBack = !!pinned && pinned !== latest;
+  // On phones Draw sits in the bar above the board, so the board doesn't cost a row of tools.
+  const drawButton = (
+    <button type="button" className="button small" aria-pressed={ink} onClick={() => setInk(!ink)}>
+      <PencilIcon /> Draw
+    </button>
+  );
+
   return (
     <aside
       ref={panelRef}
@@ -87,6 +95,7 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
       {narrow && (
         <div className="board-bar">
           <span className="board-bar-title">{shown.title}</span>
+          {!collapsed && drawButton}
           <button type="button" className="text-button" aria-expanded={!collapsed} onClick={() => setCollapsed(!collapsed)}>
             {collapsed ? "Show board" : "Hide board"}
           </button>
@@ -106,32 +115,32 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
             fill
           />
         </div>
-        <div className="board-tools">
-          {pinned && pinned !== latest && (
-            <button type="button" className="text-button" onClick={() => pinBoard(null)}>
-              Back to the latest board
-            </button>
-          )}
-          <span className="spacer" />
-          {ink && (
-            <>
-              <button type="button" className="text-button" disabled={!hasInk} onClick={() => { boardRef.current?.clearInk(); setHasInk(false); }}>
-                Clear
+        {(!narrow || ink || showBack) && (
+          <div className="board-tools">
+            {showBack && (
+              <button type="button" className="text-button" onClick={() => pinBoard(null)}>
+                Back to the latest board
               </button>
-              <button
-                type="button"
-                className="button small primary"
-                disabled={!hasInk || busy || sending || !connected}
-                onClick={sendDrawing}
-              >
-                Send drawing
-              </button>
-            </>
-          )}
-          <button type="button" className="button small" aria-pressed={ink} onClick={() => setInk(!ink)}>
-            <PencilIcon /> Draw
-          </button>
-        </div>
+            )}
+            <span className="spacer" />
+            {ink && (
+              <>
+                <button type="button" className="text-button" disabled={!hasInk} onClick={() => { boardRef.current?.clearInk(); setHasInk(false); }}>
+                  Clear
+                </button>
+                <button
+                  type="button"
+                  className="button small primary"
+                  disabled={!hasInk || busy || sending || !connected}
+                  onClick={sendDrawing}
+                >
+                  Send drawing
+                </button>
+              </>
+            )}
+            {!narrow && drawButton}
+          </div>
+        )}
       </div>
     </aside>
   );
