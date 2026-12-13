@@ -1,0 +1,101 @@
+import { useCallback, useEffect, useState } from "react";
+import { composerBridge, isEditable } from "./chat/composer-bridge";
+import { BoardPanel } from "./chat/BoardPanel";
+import { ChatsRail } from "./chat/ChatsRail";
+import { Composer } from "./chat/Composer";
+import { Header } from "./chat/Header";
+import { NARROW_QUERY, useMediaQuery } from "./chat/hooks";
+import { Connecting, Onboarding } from "./chat/Onboarding";
+import { StartScreen } from "./chat/StartScreen";
+import { describeReply, Transcript } from "./chat/Transcript";
+import { load, save } from "./lib/storage";
+import { interrupt } from "./store/actions";
+import { segmentsOf, selectBusy, selectHasBoard } from "./store/derive";
+import { useStore } from "./store/store";
+
+const RAIL_KEY = "maestro.rail";
+
+export function App() {
+  const providers = useStore((s) => s.providers);
+  if (!providers) return <Connecting />;
+  const claude = providers.find((p) => p.id === "claude-code");
+  if (!claude || !claude.installed || !claude.loggedIn) return <Onboarding provider={claude} />;
+  return <Shell />;
+}
+
+function Shell() {
+  const narrow = useMediaQuery(NARROW_QUERY);
+  const [wideRail, setWideRail] = useState(() => load<boolean>(RAIL_KEY, true));
+  const [narrowRail, setNarrowRail] = useState(false);
+  const railOpen = narrow ? narrowRail : wideRail;
+  const inSession = useStore((s) => !!s.currentId || !!s.creating);
+  const hasBoard = useStore(selectHasBoard);
+
+  const toggleRail = () => {
+    if (narrow) setNarrowRail(!narrowRail);
+    else {
+      setWideRail(!wideRail);
+      save(RAIL_KEY, !wideRail);
+    }
+  };
+  const closeNarrowRail = useCallback(() => setNarrowRail(false), []);
+
+  // "/" focuses the composer when not typing elsewhere; Esc stops a reply.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey && !isEditable(document.activeElement)) {
+        e.preventDefault();
+        composerBridge.focus();
+      } else if (e.key === "Escape") {
+        if (narrow && narrowRail) setNarrowRail(false);
+        else if (selectBusy(useStore.getState())) interrupt();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [narrow, narrowRail]);
+
+  return (
+    <div className="app" data-narrow={narrow || undefined}>
+      {railOpen && <ChatsRail onNavigate={narrow ? closeNarrowRail : noop} />}
+      {railOpen && narrow && <div className="scrim" onClick={closeNarrowRail} aria-hidden="true" />}
+      <div className="main">
+        <Header railOpen={railOpen} onToggleRail={toggleRail} />
+        <div className="stage" data-board={(inSession && hasBoard) || undefined}>
+          {inSession ? (
+            <section className="conversation" aria-label="Lesson">
+              <Transcript />
+              <Composer />
+            </section>
+          ) : (
+            <StartScreen />
+          )}
+          {inSession && hasBoard && <BoardPanel narrow={narrow} />}
+        </div>
+      </div>
+      <Announcer />
+    </div>
+  );
+}
+
+const noop = () => {};
+
+/** Announces each finished reply once (not per token). */
+function Announcer() {
+  const done = useStore((s) => s.lastDone);
+  const [text, setText] = useState("");
+  useEffect(() => {
+    if (!done) return;
+    const m = useStore.getState().messages[done.messageId];
+    if (!m) return;
+    if (done.status === "error") setText("The reply stopped early.");
+    else if (done.status === "interrupted") setText("Stopped.");
+    else setText(describeReply(segmentsOf(m)));
+  }, [done]);
+  return (
+    <div className="sr-only" aria-live="polite" aria-atomic="true">
+      {text}
+    </div>
+  );
+}

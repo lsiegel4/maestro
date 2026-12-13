@@ -1,0 +1,239 @@
+// User actions and the bridge between the socket and the store.
+// Streaming deltas are buffered and applied at most once per animation frame, so a fast
+// token stream costs one small render per frame and never competes with typing.
+
+import type { ClientMsg, MessageMeta, ServerMsg } from "../../shared/protocol";
+import { connection } from "../lib/socket";
+import { load, save } from "../lib/storage";
+import type { Settings } from "../lib/suggest";
+import { lastMessage } from "./derive";
+import { applyDeltas, dispatch, makeNotice, SETTINGS_KEY, useStore, type Pending, type Retry } from "./store";
+
+const LAST_SESSION_KEY = "maestro.lastSession";
+
+type Delta = Extract<ServerMsg, { t: "tutor.delta" }>;
+let deltaBuf: Delta[] = [];
+let flushQueued = false;
+
+function flushDeltas(): void {
+  if (deltaBuf.length === 0) return;
+  const batch = deltaBuf;
+  deltaBuf = [];
+  useStore.setState((s) => applyDeltas(s, batch) ?? s);
+}
+
+function queueFlush(): void {
+  if (flushQueued) return;
+  flushQueued = true;
+  const run = () => {
+    flushQueued = false;
+    flushDeltas();
+  };
+  if (typeof requestAnimationFrame === "function" && document.visibilityState === "visible") requestAnimationFrame(run);
+  else setTimeout(run, 50);
+}
+
+let restoredSession = false;
+
+function receive(msg: ServerMsg): void {
+  if (msg.t === "tutor.delta") {
+    deltaBuf.push(msg);
+    queueFlush();
+    return;
+  }
+  // Keep ordering: anything after a delta sees the delta applied first.
+  flushDeltas();
+  dispatch(msg);
+
+  if (msg.t === "sessions" && !restoredSession) {
+    // Reopen the chat the student was in before a reload.
+    restoredSession = true;
+    const s = useStore.getState();
+    const last = load<string | null>(LAST_SESSION_KEY, null);
+    if (!s.currentId && !s.creating && last && msg.sessions.some((x) => x.id === last)) openSession(last);
+  }
+  if (msg.t === "session.created") rememberSession(useStore.getState().currentId);
+  if (msg.t === "tutor.done" && queued) {
+    const q = queued;
+    queued = null;
+    if (q.sessionId === useStore.getState().currentId) sendNow(q.sessionId, q.text, q.meta);
+  }
+}
+
+function rememberSession(id: string | null): void {
+  save(LAST_SESSION_KEY, id ?? undefined);
+}
+
+export function startConnection(): void {
+  connection.start({
+    onMessage: receive,
+    onState(state, { attempts }) {
+      useStore.setState((s) => {
+        const conn = { state, attempts, everOpen: s.conn.everOpen || state === "open" };
+        if (state !== "waiting" || !s.creating) return { conn };
+        // Lost the connection before the new chat started: offer to try again.
+        return {
+          conn,
+          creating: null,
+          pending: null,
+          notice: makeNotice("Lost the connection before the chat started.", { t: "create", ...s.creating }),
+        };
+      });
+    },
+    onOpen() {
+      // Resync the open chat (we may have missed deltas while disconnected).
+      const id = useStore.getState().currentId;
+      if (id) connection.send({ t: "session.open", sessionId: id });
+    },
+  });
+}
+
+function send(msg: ClientMsg): boolean {
+  const ok = connection.send(msg);
+  if (!ok) useStore.setState({ notice: makeNotice("Not connected to Maestro right now. It reconnects on its own; try again in a moment.") });
+  return ok;
+}
+
+// ---------------------------------------------------------------- sessions
+
+export function createSession(firstMessage: string, settings?: Settings): boolean {
+  const s = useStore.getState();
+  const use = settings ?? s.draft;
+  const requestId = crypto.randomUUID();
+  const ok = send({ t: "session.create", model: use.model, effort: use.effort, firstMessage, requestId });
+  if (!ok) return false;
+  useStore.setState({
+    creating: { firstMessage, settings: use, requestId },
+    currentId: null,
+    loading: false,
+    messageIds: [],
+    messages: {},
+    pending: { text: firstMessage },
+    notice: null,
+    boardPin: null,
+  });
+  return true;
+}
+
+export function openSession(id: string): void {
+  const s = useStore.getState();
+  if (s.currentId === id && !s.loading) return;
+  useStore.setState({
+    currentId: id,
+    creating: null,
+    loading: true,
+    messageIds: [],
+    messages: {},
+    pending: null,
+    notice: null,
+    boardPin: null,
+  });
+  rememberSession(id);
+  connection.send({ t: "session.open", sessionId: id });
+}
+
+export function newChat(): void {
+  useStore.setState({
+    currentId: null,
+    creating: null,
+    loading: false,
+    messageIds: [],
+    messages: {},
+    pending: null,
+    notice: null,
+    boardPin: null,
+  });
+  rememberSession(null);
+}
+
+export function deleteSession(id: string): void {
+  if (!send({ t: "session.delete", sessionId: id })) return;
+  useStore.setState((s) => ({ sessions: s.sessions.filter((x) => x.id !== id) }));
+  if (useStore.getState().currentId === id) newChat();
+}
+
+// ---------------------------------------------------------------- messages
+
+/** A message submitted while the reply is still streaming (e.g. a quiz answered early);
+ *  sent as soon as the reply finishes. */
+let queued: (Pending & { sessionId: string }) | null = null;
+
+function sendNow(sessionId: string, text: string, meta?: MessageMeta): boolean {
+  const msg: ClientMsg = meta ? { t: "message.send", sessionId, text, meta } : { t: "message.send", sessionId, text };
+  if (!send(msg)) {
+    useStore.setState({ pending: null });
+    return false;
+  }
+  useStore.setState({ pending: { text, meta }, notice: null });
+  return true;
+}
+
+export function sendMessage(text: string, meta?: MessageMeta): boolean {
+  const s = useStore.getState();
+  if (!s.currentId || s.pending) return false;
+  if (lastMessage(s)?.status === "streaming") {
+    queued = { sessionId: s.currentId, text, meta };
+    useStore.setState({ pending: { text, meta }, notice: null });
+    return true;
+  }
+  return sendNow(s.currentId, text, meta);
+}
+
+export function interrupt(): void {
+  const { currentId } = useStore.getState();
+  if (currentId) connection.send({ t: "turn.interrupt", sessionId: currentId });
+}
+
+export function retry(r: Retry): void {
+  useStore.setState({ notice: null });
+  if (r.t === "create") createSession(r.firstMessage, r.settings);
+  else if (useStore.getState().currentId === r.sessionId) sendMessage(r.text, r.meta);
+}
+
+/** Retry a failed tutor reply: the server replaces it by re-running the student's last message. */
+export function retryLastTurn(): void {
+  const { currentId } = useStore.getState();
+  if (currentId) send({ t: "turn.retry", sessionId: currentId });
+}
+
+export function dismissNotice(): void {
+  useStore.setState({ notice: null });
+}
+
+// ---------------------------------------------------------------- settings, providers, board
+
+export function updateSettings(patch: Partial<Settings>): void {
+  const s = useStore.getState();
+  if (s.currentId) {
+    const id = s.currentId;
+    useStore.setState({ sessions: s.sessions.map((x) => (x.id === id ? { ...x, ...patch } : x)) });
+    send({ t: "session.update", sessionId: id, ...patch });
+    // Mid-chat changes apply to this chat only; new chats keep the start-screen default.
+    return;
+  }
+  const draft = { ...s.draft, ...patch };
+  useStore.setState({ draft });
+  save(SETTINGS_KEY, draft);
+}
+
+/** Start Claude Code's own sign-in; Anthropic's page opens in the browser. */
+export function signIn(): void {
+  send({ t: "provider.login" });
+}
+
+export function refreshProviders(): void {
+  if (send({ t: "providers.refresh" })) useStore.setState({ checkingProviders: true });
+}
+
+export function pinBoard(key: string | null): void {
+  useStore.setState({ boardPin: key });
+}
+
+/** Show a board in the panel (from a transcript chip). */
+export function showBoard(key: string | null): void {
+  useStore.setState((s) => ({ boardPin: key, boardTick: s.boardTick + 1 }));
+}
+
+export function setSkillsOpen(open: boolean): void {
+  useStore.setState({ skillsOpen: open });
+}

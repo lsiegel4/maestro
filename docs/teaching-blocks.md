@@ -91,8 +91,11 @@ Body is one JSON object. Graded instantly in the browser where possible.
   `order`: `items` are given in the correct order; the UI shuffles them.
   `short`: free text, graded by the tutor using `rubric` (never shown to the student).
 - `explain` is shown only after the student gets it right or misses twice.
+- Instead of a single Check button, mcq/multi/cloze answers are submitted with a
+  confidence tap: "Guess", "Think so" or "Sure". Each attempt in the result carries
+  `(guess)`, `(think)` or `(sure)`; confident errors are the most useful signal.
 - When the student submits, the UI sends a compact result message back to the tutor
-  (see `formatQuizResult`), and the tutor follows up Socratically.
+  (see `formatQuizResult` in `src/web/blocks/format.ts`), and the tutor follows up Socratically.
 
 ## `<exercise>`
 

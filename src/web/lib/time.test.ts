@@ -1,0 +1,20 @@
+import { describe, expect, it } from "vitest";
+import { relativeTime } from "./time";
+
+describe("relativeTime", () => {
+  const now = new Date(2026, 11, 12, 15, 0).getTime();
+
+  it("formats recent times", () => {
+    expect(relativeTime(now - 10_000, now)).toBe("Just now");
+    expect(relativeTime(now - 5 * 60_000, now)).toBe("5 min ago");
+    expect(relativeTime(now - 60 * 60_000, now)).toBe("1 hour ago");
+    expect(relativeTime(now - 3 * 60 * 60_000, now)).toBe("3 hours ago");
+  });
+
+  it("formats older days", () => {
+    expect(relativeTime(new Date(2026, 11, 11, 20, 0).getTime(), now)).toBe("Yesterday");
+    expect(relativeTime(new Date(2026, 11, 8, 9, 0).getTime(), now)).toBe("Tuesday");
+    expect(relativeTime(new Date(2026, 2, 3, 9, 0).getTime(), now)).toBe("Mar 3");
+    expect(relativeTime(new Date(2025, 2, 3, 9, 0).getTime(), now)).toBe("Mar 3, 2025");
+  });
+});
