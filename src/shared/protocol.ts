@@ -22,6 +22,12 @@ export interface ProviderStatus {
   plan?: string;
   /** Human-readable next step when not usable, e.g. how to install or log in. */
   problem?: string;
+  /** "subscription" (Claude plan login) or "api-key" (ANTHROPIC_API_KEY, billed per token). */
+  billing?: "subscription" | "api-key";
+  /** A sign-in started from Maestro is waiting for the user to finish in their browser. */
+  signingIn?: boolean;
+  /** Anthropic's sign-in page for the pending sign-in, in case the browser didn't open. */
+  signInUrl?: string;
   models: ModelOption[];
 }
 
@@ -71,25 +77,31 @@ export interface TurnTiming {
 export type ClientMsg =
   | { t: "hello" }
   | { t: "providers.refresh" }
-  | { t: "session.create"; model?: ModelId; effort?: Effort; firstMessage?: string }
+  /** Start Claude Code's own sign-in (opens Anthropic's page in the browser). */
+  | { t: "provider.login" }
+  | { t: "session.create"; model?: ModelId; effort?: Effort; firstMessage?: string; /** Echoed in session.created so the requesting tab can tell its session apart. */ requestId?: string }
   | { t: "session.open"; sessionId: string }
   | { t: "session.update"; sessionId: string; model?: ModelId; effort?: Effort; title?: string }
   | { t: "session.delete"; sessionId: string }
   | { t: "message.send"; sessionId: string; text: string; meta?: MessageMeta }
-  | { t: "turn.interrupt"; sessionId: string };
+  | { t: "turn.interrupt"; sessionId: string }
+  /** Re-run the last student message after a failed or interrupted reply (replaces that reply). */
+  | { t: "turn.retry"; sessionId: string };
 
 // ---- server -> client ----
 export type ServerMsg =
   | { t: "providers"; providers: ProviderStatus[] }
   | { t: "sessions"; sessions: SessionSummary[] }
-  | { t: "session.created"; session: SessionSummary }
+  | { t: "session.created"; session: SessionSummary; requestId?: string }
   | { t: "session.state"; session: SessionSummary; messages: ChatMessage[] }
   | { t: "session.status"; sessionId: string; warm: boolean; busy: boolean }
   | { t: "message.added"; message: ChatMessage }
+  | { t: "message.removed"; sessionId: string; messageId: string }
   | { t: "tutor.delta"; sessionId: string; messageId: string; text: string }
   | { t: "tutor.done"; sessionId: string; messageId: string; status: MessageStatus; error?: string; timing?: TurnTiming }
   | { t: "error"; message: string; sessionId?: string };
 
+export const DEFAULT_TITLE = "New session";
 export const DEFAULT_MODEL: ModelId = "sonnet";
 export const DEFAULT_EFFORT: Effort = "off";
 
@@ -100,7 +112,7 @@ export const MODEL_OPTIONS: ModelOption[] = [
 ];
 
 export const EFFORT_OPTIONS: { id: Effort; label: string; note: string }[] = [
-  { id: "off", label: "Instant", note: "Replies start in about half a second." },
+  { id: "off", label: "Instant", note: "Least thinking. Replies usually start within a second." },
   { id: "low", label: "Light", note: "A little thinking before hard questions." },
   { id: "medium", label: "Careful", note: "Thinks first. Better for multi-step math." },
   { id: "high", label: "Deep", note: "Slowest. Hard proofs, debugging." },

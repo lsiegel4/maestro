@@ -1,0 +1,213 @@
+/* Chalkboard. The one bold element: deep green slate, dry chalk, quiet controls. */
+
+.mb-root {
+  width: 100%;
+  border-radius: var(--r-lg, 14px);
+  overflow: hidden;
+  background: var(--slate, #23362e);
+  /* A hairline of darker slate reads as the board's edge without any shadow. */
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
+}
+
+.mb-board {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 5 / 3;
+  background-color: var(--slate, #23362e);
+  background-repeat: repeat, no-repeat;
+  background-size: 180px 180px, 100% 100%;
+}
+
+.mb-stage,
+.mb-svg,
+.mb-ink {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.mb-svg {
+  font-family: var(--font-hand, "Shantell Sans Variable", "Comic Sans MS", cursive);
+  font-weight: 440;
+  text-rendering: geometricPrecision;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+
+.mb-ink {
+  pointer-events: none;
+}
+.mb-ink[data-enabled="true"] {
+  pointer-events: auto;
+  touch-action: none;
+  cursor: crosshair;
+}
+
+/* LaTeX: KaTeX inside a foreignObject, tinted like chalk. */
+.mb-fo {
+  overflow: visible;
+  pointer-events: none;
+}
+.mb-eq-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+}
+.mb-eq-start {
+  justify-content: flex-start;
+}
+.mb-eq-middle {
+  justify-content: center;
+}
+.mb-eq-end {
+  justify-content: flex-end;
+}
+.mb-eq {
+  display: inline-block;
+  white-space: nowrap;
+  line-height: 1.2;
+  opacity: 0.93;
+}
+.mb-eq .katex {
+  color: inherit;
+}
+
+/* Explainer player: under the board, on --slate-2, deliberately quiet. */
+.mb-player {
+  background: var(--slate-2, #2c4339);
+  color: var(--chalk, #eceae2);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  padding: var(--s-3, 12px) var(--s-4, 16px) var(--s-3, 12px);
+  outline-offset: -3px;
+}
+.mb-player:focus-visible {
+  outline: 2px solid var(--chalk-dim, #8e9c95);
+}
+
+.mb-caption {
+  margin: 0 0 var(--s-2, 8px);
+  font-size: var(--text-md, 1.0625rem);
+  line-height: 1.45;
+  min-height: 1.45em;
+  animation: mb-caption-in 260ms var(--ease, ease-out);
+}
+.mb-caption[data-waiting] {
+  color: var(--chalk-dim, #8e9c95);
+}
+@keyframes mb-caption-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.mb-controls {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2, 8px);
+}
+
+.mb-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm, 6px);
+  background: transparent;
+  color: var(--chalk, #eceae2);
+  cursor: pointer;
+  transition: background-color var(--t-fast, 120ms);
+}
+.mb-btn:hover:not(:disabled) {
+  background: rgba(236, 234, 226, 0.08);
+}
+.mb-btn:active:not(:disabled) {
+  background: rgba(236, 234, 226, 0.14);
+}
+.mb-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+.mb-btn:focus-visible,
+.mb-step:focus-visible {
+  outline: 2px solid var(--chalk, #eceae2);
+  outline-offset: 1px;
+}
+
+.mb-steps {
+  flex: 1;
+  display: flex;
+  gap: 6px;
+  margin: 0 0 0 var(--s-2, 8px);
+  padding: 0;
+  list-style: none;
+  min-width: 0;
+}
+.mb-steps > li {
+  flex: 1;
+  min-width: 0;
+}
+
+.mb-step {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  padding: 2px 0 6px;
+  border: 0;
+  background: none;
+  color: var(--chalk-dim, #8e9c95);
+  cursor: pointer;
+  border-radius: 3px;
+}
+.mb-step:disabled {
+  cursor: default;
+  opacity: 0.45;
+}
+.mb-step-n {
+  font-size: var(--text-xs, 0.8125rem);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.mb-step-bar {
+  display: block;
+  width: 100%;
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(236, 234, 226, 0.16);
+  transition: background-color var(--t-med, 220ms);
+}
+.mb-step[data-state="done"] .mb-step-bar {
+  background: rgba(236, 234, 226, 0.5);
+}
+.mb-step[data-state="current"] {
+  color: var(--chalk, #eceae2);
+}
+.mb-step[data-state="current"] .mb-step-bar {
+  background: var(--chalk, #eceae2);
+}
+.mb-step:hover:not(:disabled) .mb-step-bar {
+  background: rgba(236, 234, 226, 0.62);
+}
+
+.mb-count {
+  flex: none;
+  min-width: 3.2em;
+  text-align: right;
+  font-size: var(--text-xs, 0.8125rem);
+  color: var(--chalk-dim, #8e9c95);
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mb-caption {
+    animation: none;
+  }
+}

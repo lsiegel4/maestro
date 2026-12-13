@@ -1,0 +1,576 @@
+// Sessions, turns and the pool of warm Claude Code processes. Transport-agnostic: the
+// WebSocket layer hands in parsed ClientMsgs and a broadcast function.
+import { randomUUID } from "node:crypto";
+import { plainText } from "../shared/blocks.js";
+import {
+  DEFAULT_EFFORT,
+  DEFAULT_MODEL,
+  DEFAULT_TITLE,
+  type ChatMessage,
+  type ClientMsg,
+  type MessageMeta,
+  type MessageStatus,
+  type ProviderStatus,
+  type ServerMsg,
+} from "../shared/protocol.js";
+import { Store, toSummary, type SessionRow } from "./db.js";
+import { TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
+import { PNG_DATA_URL } from "./validate.js";
+import { childEnv, detectClaudeCode, INSTALL_HINT, startLogin, type ClaudeDetection, type LoginHandle } from "./providers/claude-code.js";
+import { ClaudeProcess, type ExitInfo, type UserContent } from "./providers/claude-process.js";
+import { CRASH_MESSAGE, describeFailure, NOT_LOGGED_IN_MESSAGE, type FailureInfo, type StreamEvent, type TurnUsage } from "./providers/claude-stream.js";
+
+export { DEFAULT_TITLE };
+export const BUSY_MESSAGE = "The tutor is still answering. Wait or press Stop.";
+const MAX_WARM = 3;
+const IDLE_MS = 10 * 60_000;
+const INTERRUPT_GRACE_MS = 3000;
+const TITLE_MAX = 48;
+
+/** First line of plain text, cut at a word boundary near 48 chars. */
+export function makeTitle(text: string): string {
+  const flat = plainText(text).replace(/\s+/g, " ").trim();
+  if (flat.length <= TITLE_MAX) return flat;
+  const cut = flat.slice(0, TITLE_MAX + 1);
+  const space = cut.lastIndexOf(" ");
+  return (space > TITLE_MAX / 2 ? cut.slice(0, space) : flat.slice(0, TITLE_MAX)).replace(/[\s,.;:!?-]+$/, "") + "…";
+}
+
+interface Turn {
+  proc: ClaudeProcess;
+  tutor: ChatMessage;
+  content: UserContent;
+  sentAt: number;
+  firstTokenAt?: number;
+  sawInit: boolean;
+  interruptRequested: boolean;
+  interruptTimer?: NodeJS.Timeout;
+  failure: FailureInfo;
+  retried: boolean;
+  usage?: TurnUsage;
+  /** Text received but not yet broadcast (deltas arriving in the same tick are coalesced). */
+  pending: string;
+  flushQueued: boolean;
+}
+
+interface Runtime {
+  proc?: ClaudeProcess;
+  turn?: Turn;
+  lastUsed: number;
+}
+
+export interface ServiceOptions {
+  store: Store;
+  workspace: string;
+  broadcast: (msg: ServerMsg) => void;
+  log?: (line: string) => void;
+  systemPrompt?: string;
+}
+
+type Reply = (msg: ServerMsg) => void;
+
+export class MaestroService {
+  private store: Store;
+  private runtimes = new Map<string, Runtime>();
+  /** A started, unused process with a fresh Claude session id, adopted by the next new session
+   *  with the same model/effort so the opening message skips process startup (~1s). */
+  private spare?: { proc: ClaudeProcess; claudeSessionId: string; owner: { id: string | null } };
+  private detection?: Promise<ClaudeDetection>;
+  private bin?: string;
+  private sweeper: NodeJS.Timeout;
+  private env = childEnv(process.env, { dropApiKey: true });
+  /** A Claude Code sign-in started from the UI, waiting for the user's browser. */
+  private signIn?: LoginHandle;
+  private signInFailed = false;
+  private log: (line: string) => void;
+  private systemPrompt: string;
+
+  constructor(private opts: ServiceOptions) {
+    this.store = opts.store;
+    this.log = opts.log ?? ((l) => console.log(l));
+    this.systemPrompt = opts.systemPrompt ?? TUTOR_SYSTEM_PROMPT;
+    this.sweeper = setInterval(() => this.sweepIdle(), 60_000);
+    this.sweeper.unref();
+    void this.detect();
+  }
+
+  // ---- providers ----
+
+  detect(force = false): Promise<ClaudeDetection> {
+    if (force || !this.detection) {
+      this.detection = detectClaudeCode(this.opts.workspace)
+        .catch((err): ClaudeDetection => ({
+          status: { id: "claude-code", label: "Claude Code", installed: false, loggedIn: false, models: [], problem: `Couldn't check Claude Code: ${String(err?.message ?? err)}` },
+          env: this.env,
+        }))
+        .then((d) => {
+          this.bin = d.bin;
+          this.env = d.env;
+          return d;
+        });
+    }
+    return this.detection;
+  }
+
+  async providers(force = false): Promise<ProviderStatus[]> {
+    const status = { ...(await this.detect(force)).status };
+    if (this.signIn) {
+      status.signingIn = true;
+      if (this.signIn.url) status.signInUrl = this.signIn.url;
+    } else if (this.signInFailed && !status.loggedIn && status.installed) {
+      status.problem = "Sign-in didn't finish. Try again, or run `claude auth login` in a terminal and press Check again.";
+    }
+    return [status];
+  }
+
+  private async broadcastProviders(force = false): Promise<void> {
+    this.opts.broadcast({ t: "providers", providers: await this.providers(force) });
+  }
+
+  /** Run Claude Code's own sign-in; the page in the user's browser is Anthropic's. */
+  private async startSignIn(): Promise<void> {
+    if (this.signIn) return;
+    const det = await this.detect(true);
+    if (!det.bin || det.status.loggedIn || this.signIn) return this.broadcastProviders();
+    this.signInFailed = false;
+    const run = startLogin(det.bin, this.opts.workspace, det.env, () => void this.broadcastProviders());
+    this.signIn = run;
+    this.log("[maestro] sign-in started: waiting for the browser");
+    await this.broadcastProviders();
+    const { code } = await run.done;
+    if (this.signIn === run) this.signIn = undefined;
+    const after = await this.detect(true);
+    this.signInFailed = !after.status.loggedIn;
+    this.log(`[maestro] sign-in ${after.status.loggedIn ? "finished" : `did not finish (exit ${code})`}`);
+    await this.broadcastProviders();
+    if (after.status.loggedIn) void this.ensureSpare();
+  }
+
+  // ---- dispatch ----
+
+  async handle(msg: ClientMsg, reply: Reply): Promise<void> {
+    switch (msg.t) {
+      case "hello":
+        reply({ t: "providers", providers: await this.providers() });
+        reply({ t: "sessions", sessions: this.summaries() });
+        void this.ensureSpare();
+        return;
+      case "providers.refresh":
+        await this.broadcastProviders(true);
+        return;
+      case "provider.login":
+        return this.startSignIn();
+      case "session.create":
+        return this.createSession(msg, reply);
+      case "session.open":
+        return this.openSession(msg.sessionId, reply);
+      case "session.update":
+        return this.updateSession(msg, reply);
+      case "session.delete":
+        return this.deleteSession(msg.sessionId);
+      case "message.send":
+        return this.sendMessage(msg.sessionId, msg.text, msg.meta, reply);
+      case "turn.interrupt":
+        return this.interrupt(msg.sessionId);
+      case "turn.retry":
+        return this.retryTurn(msg.sessionId, reply);
+    }
+  }
+
+  private summaries() {
+    return this.store.listSessions().map(toSummary);
+  }
+
+  private broadcastSessions(): void {
+    this.opts.broadcast({ t: "sessions", sessions: this.summaries() });
+  }
+
+  private runtime(sessionId: string): Runtime {
+    let rt = this.runtimes.get(sessionId);
+    if (!rt) this.runtimes.set(sessionId, (rt = { lastUsed: Date.now() }));
+    return rt;
+  }
+
+  private emitStatus(sessionId: string): void {
+    const rt = this.runtimes.get(sessionId);
+    this.opts.broadcast({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn });
+  }
+
+  // ---- sessions ----
+
+  private async createSession(msg: Extract<ClientMsg, { t: "session.create" }>, reply: Reply): Promise<void> {
+    const now = Date.now();
+    const first = msg.firstMessage?.trim();
+    const model = msg.model ?? DEFAULT_MODEL;
+    const effort = msg.effort ?? DEFAULT_EFFORT;
+    const spare = this.takeSpare(model, effort);
+    const row: SessionRow = {
+      id: randomUUID(),
+      title: first ? makeTitle(first) || DEFAULT_TITLE : DEFAULT_TITLE,
+      provider: "claude-code",
+      model,
+      effort,
+      createdAt: now,
+      updatedAt: now,
+      claudeSessionId: spare?.claudeSessionId ?? randomUUID(),
+      claudeStarted: false,
+    };
+    this.store.createSession(row);
+    if (spare) {
+      spare.owner.id = row.id;
+      this.evictFor(row.id);
+      this.runtime(row.id).proc = spare.proc;
+    }
+    void this.ensureSpare(model, effort);
+    this.opts.broadcast({ t: "session.created", session: toSummary(row), requestId: msg.requestId });
+    this.broadcastSessions();
+    reply({ t: "session.state", session: toSummary(row), messages: [] });
+    if (first) await this.sendMessage(row.id, first, undefined, reply);
+    else await this.prewarm(row.id);
+  }
+
+  private async openSession(sessionId: string, reply: Reply): Promise<void> {
+    const row = this.store.getSession(sessionId);
+    if (!row) return reply({ t: "error", message: "That session no longer exists.", sessionId });
+    const messages = this.store.listMessages(sessionId);
+    const turn = this.runtimes.get(sessionId)?.turn;
+    if (turn && !messages.some((m) => m.id === turn.tutor.id)) {
+      // Text still queued for the next delta broadcast is left out so it isn't shown twice.
+      messages.push({ ...turn.tutor, text: turn.tutor.text.slice(0, turn.tutor.text.length - turn.pending.length) });
+    }
+    reply({ t: "session.state", session: toSummary(row), messages });
+    const rt = this.runtimes.get(sessionId);
+    reply({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn });
+    await this.prewarm(sessionId);
+  }
+
+  private updateSession(msg: Extract<ClientMsg, { t: "session.update" }>, reply: Reply): void {
+    const row = this.store.getSession(msg.sessionId);
+    if (!row) return reply({ t: "error", message: "That session no longer exists.", sessionId: msg.sessionId });
+    const title = msg.title?.replace(/\s+/g, " ").trim();
+    const patch = {
+      title: title || undefined,
+      model: msg.model && msg.model !== row.model ? msg.model : undefined,
+      effort: msg.effort && msg.effort !== row.effort ? msg.effort : undefined,
+    };
+    this.store.updateSession(row.id, patch);
+    this.broadcastSessions();
+    // New model/effort needs a new process (--resume keeps the conversation). If a turn is
+    // running, finishTurn() applies it afterwards.
+    const rt = this.runtimes.get(row.id);
+    if ((patch.model || patch.effort) && rt?.proc?.alive && !rt.turn) this.ensureProcess(this.store.getSession(row.id)!);
+  }
+
+  private deleteSession(sessionId: string): void {
+    const rt = this.runtimes.get(sessionId);
+    if (rt) {
+      if (rt.turn) clearTimeout(rt.turn.interruptTimer);
+      rt.turn = undefined;
+      void rt.proc?.kill();
+      this.runtimes.delete(sessionId);
+    }
+    this.store.deleteSession(sessionId);
+    this.broadcastSessions();
+  }
+
+  // ---- processes ----
+
+  private async prewarm(sessionId: string): Promise<void> {
+    const det = await this.detect();
+    const row = this.store.getSession(sessionId);
+    if (!row || !det.bin || !det.status.loggedIn) return;
+    const rt = this.runtime(sessionId);
+    if (!rt.proc?.alive) this.ensureProcess(row);
+    rt.lastUsed = Date.now();
+  }
+
+  /** Returns a live process matching the session's model/effort, spawning one if needed. */
+  private ensureProcess(row: SessionRow): ClaudeProcess {
+    const rt = this.runtime(row.id);
+    rt.lastUsed = Date.now();
+    if (rt.proc?.alive && rt.proc.model === row.model && rt.proc.effort === row.effort) return rt.proc;
+    if (rt.proc?.alive) void rt.proc.stop();
+    rt.proc = undefined;
+    this.evictFor(row.id);
+
+    const proc: ClaudeProcess = new ClaudeProcess({
+      bin: this.bin!,
+      cwd: this.opts.workspace,
+      env: this.env,
+      model: row.model,
+      effort: row.effort,
+      systemPrompt: this.systemPrompt,
+      claudeSessionId: row.claudeSessionId,
+      resume: row.claudeStarted,
+      onEvent: (ev) => this.onEvent(row.id, proc, ev),
+      onExit: (info) => this.onExit(row.id, proc, info),
+    });
+    rt.proc = proc;
+    this.emitStatus(row.id);
+    return proc;
+  }
+
+  /** Start a spare process for the next new session (no-op if a matching one is warm). */
+  private async ensureSpare(model = DEFAULT_MODEL, effort = DEFAULT_EFFORT): Promise<void> {
+    const det = await this.detect();
+    if (!det.bin || !det.status.loggedIn) return;
+    const cur = this.spare;
+    if (cur?.proc.alive && cur.proc.model === model && cur.proc.effort === effort) return;
+    if (cur) void cur.proc.stop();
+    const owner = { id: null as string | null };
+    const claudeSessionId = randomUUID();
+    const proc: ClaudeProcess = new ClaudeProcess({
+      bin: this.bin!,
+      cwd: this.opts.workspace,
+      env: this.env,
+      model,
+      effort,
+      systemPrompt: this.systemPrompt,
+      claudeSessionId,
+      resume: false,
+      // Until adopted there is no turn, so events are ignored; afterwards they route to the owner.
+      onEvent: (ev) => owner.id && this.onEvent(owner.id, proc, ev),
+      onExit: (info) => {
+        if (owner.id) this.onExit(owner.id, proc, info);
+        else if (this.spare?.proc === proc) this.spare = undefined;
+      },
+    });
+    this.spare = { proc, claudeSessionId, owner };
+  }
+
+  private takeSpare(model: string, effort: string) {
+    const s = this.spare;
+    if (!s || !s.proc.alive || s.proc.model !== model || s.proc.effort !== effort) return undefined;
+    this.spare = undefined;
+    return s;
+  }
+
+  /** Keep at most MAX_WARM processes: stop the least recently used idle ones. */
+  private evictFor(sessionId: string): void {
+    const warm = [...this.runtimes.entries()].filter(([id, rt]) => id !== sessionId && rt.proc?.alive);
+    let excess = warm.length + 1 - MAX_WARM;
+    if (excess <= 0) return;
+    for (const [id, rt] of warm.filter(([, rt]) => !rt.turn).sort((a, b) => a[1].lastUsed - b[1].lastUsed)) {
+      if (excess-- <= 0) break;
+      void rt.proc!.stop();
+      rt.proc = undefined;
+      this.emitStatus(id);
+    }
+  }
+
+  private sweepIdle(): void {
+    const now = Date.now();
+    for (const [id, rt] of this.runtimes) {
+      if (rt.proc?.alive && !rt.turn && now - rt.lastUsed > IDLE_MS) {
+        void rt.proc.stop();
+        rt.proc = undefined;
+        this.emitStatus(id);
+      }
+    }
+  }
+
+  // ---- turns ----
+
+  /** Replace a failed or interrupted last reply by running the student's last message again. */
+  private async retryTurn(sessionId: string, reply: Reply): Promise<void> {
+    if (this.runtimes.get(sessionId)?.turn) return reply({ t: "error", message: BUSY_MESSAGE, sessionId });
+    const messages = this.store.listMessages(sessionId);
+    const last = messages.at(-1);
+    const user = messages.findLast((m) => m.role === "user");
+    if (!last || last.role !== "tutor" || (last.status !== "error" && last.status !== "interrupted") || !user) {
+      return reply({ t: "error", message: "There is no failed reply to try again.", sessionId });
+    }
+    this.store.deleteMessage(last.id);
+    this.opts.broadcast({ t: "message.removed", sessionId, messageId: last.id });
+    await this.sendMessage(sessionId, user.text, user.meta, reply, { reuseUser: true });
+  }
+
+  private async sendMessage(sessionId: string, text: string, meta: MessageMeta | undefined, reply: Reply, opts: { reuseUser?: boolean } = {}): Promise<void> {
+    if (!this.store.getSession(sessionId)) return reply({ t: "error", message: "That session no longer exists.", sessionId });
+    if (this.runtimes.get(sessionId)?.turn) return reply({ t: "error", message: BUSY_MESSAGE, sessionId });
+
+    let det = await this.detect();
+    if (!det.bin) det = await this.detect(true);
+    if (!det.bin) return reply({ t: "error", message: det.status.problem ?? INSTALL_HINT, sessionId });
+
+    // Re-check after the await: no awaits from here until the turn is registered.
+    const row = this.store.getSession(sessionId);
+    if (!row) return reply({ t: "error", message: "That session no longer exists.", sessionId });
+    const rt = this.runtime(sessionId);
+    if (rt.turn) return reply({ t: "error", message: BUSY_MESSAGE, sessionId });
+
+    let content: UserContent = text;
+    const png = meta?.image ? PNG_DATA_URL.exec(meta.image) : null;
+    if (png) {
+      content = [{ type: "image", source: { type: "base64", media_type: "image/png", data: png[1]! } }];
+      if (text.trim()) content.push({ type: "text", text });
+    }
+
+    const now = Date.now();
+    if (!opts.reuseUser) {
+      const user: ChatMessage = { id: randomUUID(), sessionId, role: "user", text, status: "done", createdAt: now };
+      if (meta) user.meta = meta;
+      this.store.saveMessage(user);
+      const title = row.title === DEFAULT_TITLE ? makeTitle(meta?.display ?? text) || undefined : undefined;
+      this.store.updateSession(sessionId, { updatedAt: now, title });
+      this.opts.broadcast({ t: "message.added", message: user });
+      this.broadcastSessions();
+    }
+
+    const tutor: ChatMessage = { id: randomUUID(), sessionId, role: "tutor", text: "", status: "streaming", createdAt: now + 1 };
+    this.opts.broadcast({ t: "message.added", message: { ...tutor } });
+
+    const proc = this.ensureProcess(row);
+    const turn: Turn = { proc, tutor, content, sentAt: performance.now(), sawInit: false, interruptRequested: false, failure: {}, retried: false, pending: "", flushQueued: false };
+    rt.turn = turn;
+    this.emitStatus(sessionId);
+    if (!proc.send(content)) this.finishTurn(sessionId, "error", CRASH_MESSAGE);
+  }
+
+  private interrupt(sessionId: string): void {
+    const rt = this.runtimes.get(sessionId);
+    const turn = rt?.turn;
+    if (!rt || !turn || turn.interruptRequested) return;
+    turn.interruptRequested = true;
+    const sent = turn.proc.interrupt();
+    // Fallback: if the CLI doesn't end the turn quickly, kill it; the next process resumes.
+    turn.interruptTimer = setTimeout(() => {
+      if (rt.turn === turn) void turn.proc.kill();
+    }, sent ? INTERRUPT_GRACE_MS : 0);
+  }
+
+  private flush(sessionId: string, turn: Turn): void {
+    turn.flushQueued = false;
+    if (!turn.pending) return;
+    const text = turn.pending;
+    turn.pending = "";
+    this.opts.broadcast({ t: "tutor.delta", sessionId, messageId: turn.tutor.id, text });
+  }
+
+  private onEvent(sessionId: string, proc: ClaudeProcess, ev: StreamEvent): void {
+    const turn = this.runtimes.get(sessionId)?.turn;
+    if (!turn || turn.proc !== proc) return;
+    switch (ev.kind) {
+      case "init":
+        turn.sawInit = true;
+        if (!proc.resume) this.markStarted(sessionId, true);
+        return;
+      case "text":
+        turn.firstTokenAt ??= performance.now();
+        turn.tutor.text += ev.text;
+        turn.pending += ev.text;
+        if (!turn.flushQueued) {
+          turn.flushQueued = true;
+          setImmediate(() => this.flush(sessionId, turn));
+        }
+        return;
+      case "api-error":
+        turn.failure.code = ev.code;
+        turn.failure.text = ev.text;
+        return;
+      case "rate-limit":
+        if (ev.resetsAt && ev.status !== "allowed") turn.failure.resetsAt = ev.resetsAt;
+        return;
+      case "result": {
+        turn.usage = ev.usage;
+        if (ev.isError && !turn.sawInit && !turn.retried && /No conversation found/i.test(proc.stderr)) {
+          // We thought the CLI had a transcript but it doesn't: start it fresh with --session-id.
+          this.markStarted(sessionId, false);
+          return this.retry(sessionId, turn);
+        }
+        if (!ev.isError) return this.finishTurn(sessionId, "done");
+        if (turn.interruptRequested) return this.finishTurn(sessionId, "interrupted");
+        return this.finishTurn(sessionId, "error", describeFailure({ ...turn.failure, text: turn.failure.text || ev.text || proc.stderr }));
+      }
+      default:
+        return;
+    }
+  }
+
+  private onExit(sessionId: string, proc: ClaudeProcess, info: ExitInfo): void {
+    const rt = this.runtimes.get(sessionId);
+    if (!rt) return;
+    const wasCurrent = rt.proc === proc;
+    if (wasCurrent) rt.proc = undefined;
+    if (/already in use/i.test(info.stderr)) this.markStarted(sessionId, true);
+
+    const turn = rt.turn;
+    if (turn && turn.proc === proc) {
+      if (!turn.retried && !turn.interruptRequested && /already in use|No conversation found/i.test(info.stderr)) {
+        if (/No conversation found/i.test(info.stderr)) this.markStarted(sessionId, false);
+        this.retry(sessionId, turn);
+      } else if (turn.interruptRequested) {
+        this.finishTurn(sessionId, "interrupted");
+        void this.prewarm(sessionId);
+      } else {
+        const error = info.spawnError
+          ? `Couldn't start Claude Code (${info.spawnError}).`
+          : turn.failure.code || turn.failure.text
+            ? describeFailure(turn.failure)
+            : CRASH_MESSAGE;
+        this.log(`[maestro] claude exited mid-turn (code=${info.code} signal=${info.signal}) ${info.stderr.trim().split("\n").pop() ?? ""}`);
+        this.finishTurn(sessionId, "error", error);
+      }
+    } else if (wasCurrent && info.code !== 0 && info.signal === null && info.stderr.trim()) {
+      this.log(`[maestro] claude exited (code=${info.code}): ${info.stderr.trim().split("\n").pop()}`);
+    }
+    if (wasCurrent) this.emitStatus(sessionId);
+  }
+
+  private markStarted(sessionId: string, started: boolean): void {
+    const row = this.store.getSession(sessionId);
+    if (row && row.claudeStarted !== started) this.store.updateSession(sessionId, { claudeStarted: started });
+  }
+
+  /** Re-run the turn once on a fresh process (after fixing --resume vs --session-id). */
+  private retry(sessionId: string, turn: Turn): void {
+    const rt = this.runtime(sessionId);
+    const row = this.store.getSession(sessionId);
+    turn.retried = true;
+    if (rt.proc === turn.proc) rt.proc = undefined;
+    void turn.proc.kill();
+    if (!row) return this.finishTurn(sessionId, "error", CRASH_MESSAGE);
+    turn.proc = this.ensureProcess(row);
+    turn.failure = {};
+    if (!turn.proc.send(turn.content)) this.finishTurn(sessionId, "error", CRASH_MESSAGE);
+  }
+
+  private finishTurn(sessionId: string, status: MessageStatus, error?: string): void {
+    const rt = this.runtimes.get(sessionId);
+    const turn = rt?.turn;
+    if (!rt || !turn) return;
+    clearTimeout(turn.interruptTimer);
+    this.flush(sessionId, turn);
+    rt.turn = undefined;
+    rt.lastUsed = Date.now();
+
+    turn.tutor.status = status;
+    if (error) turn.tutor.error = error;
+    if (this.store.getSession(sessionId)) {
+      this.store.saveMessage(turn.tutor);
+      this.store.updateSession(sessionId, { updatedAt: Date.now() });
+    }
+    const end = performance.now();
+    const timing = { ttftMs: turn.firstTokenAt ? Math.round(turn.firstTokenAt - turn.sentAt) : undefined, totalMs: Math.round(end - turn.sentAt) };
+    this.opts.broadcast({ t: "tutor.done", sessionId, messageId: turn.tutor.id, status, error, timing });
+    this.emitStatus(sessionId);
+    if (error === NOT_LOGGED_IN_MESSAGE) void this.providers(true).then((providers) => this.opts.broadcast({ t: "providers", providers }));
+
+    const u = turn.usage;
+    const tokens = u ? ` in=${(u.inputTokens ?? 0) + (u.cacheReadTokens ?? 0) + (u.cacheCreationTokens ?? 0)} out=${u.outputTokens ?? 0} think=${u.thinkingTokens ?? 0}` : "";
+    this.log(
+      `[turn] ${sessionId.slice(0, 8)} ${turn.proc.model}/${turn.proc.effort} ${status} ttft=${timing.ttftMs ?? "-"}ms total=${timing.totalMs}ms${tokens}${error ? ` error="${error}"` : ""}`,
+    );
+
+    // Apply a model/effort change requested mid-turn (pre-warms the replacement).
+    const row = this.store.getSession(sessionId);
+    if (row && rt.proc?.alive && (rt.proc.model !== row.model || rt.proc.effort !== row.effort)) this.ensureProcess(row);
+  }
+
+  async shutdown(): Promise<void> {
+    clearInterval(this.sweeper);
+    this.signIn?.cancel();
+    const procs = [...this.runtimes.values(), { proc: this.spare?.proc }].map((rt) => rt.proc).filter((p): p is ClaudeProcess => !!p?.alive);
+    await Promise.race([Promise.all(procs.map((p) => p.kill())), new Promise((r) => setTimeout(r, 4000))]);
+  }
+}

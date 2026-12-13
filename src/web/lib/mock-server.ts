@@ -1,0 +1,253 @@
+// Dev-only fake server for exercising the UI without the real one. Open the page with:
+//   ?mock             ready, with two old chats
+//   ?mock=login       Claude Code installed but not logged in ("Check again" fixes it)
+//   ?mock=install     Claude Code not installed
+//   ?mock=error       replies fail halfway
+// Only loaded via dynamic import behind import.meta.env.DEV (see main.tsx).
+
+import type { ChatMessage, ClientMsg, ProviderStatus, ServerMsg, SessionSummary } from "../../shared/protocol";
+import { MODEL_OPTIONS } from "../../shared/protocol";
+import { setSocketFactory, type SocketLike } from "./socket";
+
+const REPLIES = [
+  `Before ice, let's pin down what makes *anything* float. Here is a block resting in water.
+<board title="Forces on a floating block">
+line 100 300 900 300 color=blue dashed
+rect 400 220 200 120 #block label="block"
+arrow 500 220 500 90 color=green label="buoyant force"
+arrow 500 340 500 480 color=pink label="weight"
+text 780 120 "What balances what?" size=lg color=yellow
+</board>
+A quick check on what you already know:
+<quiz>
+{"questions":[{"type":"mcq","q":"An object floats in water when it is…","choices":["lighter than water","less dense than water","smaller than the container"],"answer":1,"explain":"Floating compares density: mass per volume."},{"type":"cloze","q":"Density is mass divided by ___.","answers":[["volume"]]}]}
+</quiz>
+<skills topic="Why ice floats">
+Density = 2
+Buoyancy = 1
+Hydrogen bonding = 0
+States of matter = 2
+</skills>
+When water freezes in an ice tray, does it take up **more** or **less** space than it did as liquid?
+<choices>
+More space
+Less space
+The same
+</choices>`,
+  `Think of a glass bottle of water left in the freezer. What happens to the bottle?
+
+Density is $\\rho = \\frac{m}{V}$. Freezing keeps the mass $m$ the same:
+$$\\rho_{ice} = \\frac{m}{V_{ice}}, \\quad V_{ice} > V_{water}$$
+<board extend>
+text 200 540 "ice: same m, bigger V" color=green
+</board>
+<skills>
+Density = 3
+</skills>
+So if $V$ grows and $m$ stays put, what happens to $\\rho$?
+<choices>
+It goes up
+It goes down
+</choices>`,
+  `Right, $\\rho$ goes down, so ice is less dense than the water around it. Let's make that concrete in code.
+<exercise lang="python" title="Density check">
+{"prompt":"Write \`density(m, v)\` that returns mass divided by volume.","starter":"def density(m, v):\\n    pass\\n","tests":[{"call":"density(10, 2)","expect":5}],"hint":"It's one division."}
+</exercise>
+Here is why the ice lattice is roomy:
+<explainer title="Why the ice lattice is roomy">
+step "In liquid water, molecules tumble close together."
+dot 300 300
+dot 330 310
+dot 310 340
+step "As water freezes, hydrogen bonds lock molecules into a hexagon."
+path 500 200 580 250 580 350 500 400 420 350 420 250 closed color=blue
+step "The hexagons leave open space, so the same mass fills more volume."
+text 500 300 "space" color=yellow
+</explainer>
+Which part of the molecule do you think makes those bonds?`,
+];
+
+const now = Date.now();
+const MIN = 60_000;
+
+function provider(mode: string, fixed: boolean): ProviderStatus {
+  const base = { id: "claude-code" as const, label: "Claude Code", models: MODEL_OPTIONS };
+  if (fixed || (mode !== "login" && mode !== "install")) return { ...base, installed: true, loggedIn: true, version: "2.4.1", plan: "pro" };
+  if (mode === "install")
+    return { ...base, installed: false, loggedIn: false, problem: "Install Claude Code:\n`npm install -g @anthropic-ai/claude-code`\nThen run `claude` once and log in." };
+  return { ...base, installed: true, loggedIn: false, version: "2.4.1", problem: "Or sign in from a terminal: run `claude auth login`, then press Check again." };
+}
+
+class MockSocket implements SocketLike {
+  readyState = 0;
+  onopen: SocketLike["onopen"] = null;
+  onclose: SocketLike["onclose"] = null;
+  onerror: SocketLike["onerror"] = null;
+  onmessage: SocketLike["onmessage"] = null;
+
+  private sessions: SessionSummary[] = [
+    { id: "old1", title: "How recursion works", provider: "claude-code", model: "sonnet", effort: "off", createdAt: now - 3 * 60 * MIN, updatedAt: now - 2 * 60 * MIN },
+    { id: "old2", title: "Spanish preterite vs. imperfect", provider: "claude-code", model: "haiku", effort: "off", createdAt: now - 30 * 60 * MIN, updatedAt: now - 26 * 60 * MIN },
+  ];
+  private messages: Record<string, ChatMessage[]> = {
+    old1: [
+      { id: "o1u", sessionId: "old1", role: "user", text: "How recursion works", status: "done", createdAt: now - 3 * 60 * MIN },
+      { id: "o1t", sessionId: "old1", role: "tutor", text: "Suppose `count(n)` prints n, then calls `count(n - 1)`. What does `count(3)` print, and when does it stop?", status: "done", createdAt: now - 3 * 60 * MIN },
+    ],
+    old2: [],
+  };
+  private replyIndex: Record<string, number> = {};
+  private stream: { sessionId: string; messageId: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  private fixed = false;
+  private seq = 0;
+
+  constructor(private mode: string) {
+    setTimeout(() => {
+      this.readyState = 1;
+      this.onopen?.({});
+    }, 60);
+  }
+
+  send(data: string): void {
+    const msg = JSON.parse(data) as ClientMsg;
+    setTimeout(() => this.handle(msg), 10);
+  }
+
+  close(): void {
+    this.readyState = 3;
+    this.onclose?.({});
+  }
+
+  private emit(msg: ServerMsg): void {
+    if (this.readyState === 1) this.onmessage?.({ data: JSON.stringify(msg) });
+  }
+
+  private handle(msg: ClientMsg): void {
+    switch (msg.t) {
+      case "hello":
+        this.emit({ t: "providers", providers: [provider(this.mode, this.fixed)] });
+        this.emit({ t: "sessions", sessions: this.sessions });
+        return;
+      case "provider.login":
+        // Pretend the browser sign-in takes a couple of seconds.
+        this.emit({ t: "providers", providers: [{ ...provider(this.mode, false), signingIn: true, signInUrl: "https://claude.ai/" }] });
+        setTimeout(() => {
+          this.fixed = true;
+          this.emit({ t: "providers", providers: [provider(this.mode, true)] });
+        }, 2500);
+        return;
+      case "providers.refresh":
+        setTimeout(() => {
+          this.fixed = true;
+          this.emit({ t: "providers", providers: [provider(this.mode, true)] });
+        }, 700);
+        return;
+      case "session.create": {
+        const id = `s${++this.seq}`;
+        const title = (msg.firstMessage ?? "New chat").slice(0, 60);
+        const s: SessionSummary = { id, title, provider: "claude-code", model: msg.model ?? "sonnet", effort: msg.effort ?? "off", createdAt: Date.now(), updatedAt: Date.now() };
+        this.sessions.unshift(s);
+        this.messages[id] = [];
+        this.emit({ t: "session.created", session: s, requestId: msg.requestId });
+        this.emit({ t: "sessions", sessions: this.sessions });
+        if (msg.firstMessage) this.userTurn(id, msg.firstMessage);
+        return;
+      }
+      case "session.open": {
+        const s = this.sessions.find((x) => x.id === msg.sessionId);
+        if (!s) return this.emit({ t: "error", message: "That chat no longer exists.", sessionId: msg.sessionId });
+        this.emit({ t: "session.state", session: s, messages: this.messages[s.id] ?? [] });
+        return;
+      }
+      case "session.update": {
+        const s = this.sessions.find((x) => x.id === msg.sessionId);
+        if (!s) return;
+        Object.assign(s, { model: msg.model ?? s.model, effort: msg.effort ?? s.effort, title: msg.title ?? s.title });
+        this.emit({ t: "sessions", sessions: this.sessions });
+        return;
+      }
+      case "session.delete":
+        this.sessions = this.sessions.filter((x) => x.id !== msg.sessionId);
+        this.emit({ t: "sessions", sessions: this.sessions });
+        return;
+      case "message.send":
+        if (this.stream) return this.emit({ t: "error", message: "Maestro is still replying. Wait for it to finish or stop it first.", sessionId: msg.sessionId });
+        this.userTurn(msg.sessionId, msg.text, msg.meta);
+        return;
+      case "turn.interrupt":
+        if (this.stream?.sessionId === msg.sessionId) this.finish("interrupted");
+        return;
+      case "turn.retry": {
+        const list = this.messages[msg.sessionId];
+        const last = list?.at(-1);
+        const user = list?.findLast((m) => m.role === "user");
+        if (!list || !last || last.role !== "tutor" || !user) return;
+        list.pop();
+        this.emit({ t: "message.removed", sessionId: msg.sessionId, messageId: last.id });
+        this.userTurn(msg.sessionId, user.text, user.meta, true);
+        return;
+      }
+    }
+  }
+
+  private userTurn(sessionId: string, text: string, meta?: ChatMessage["meta"], isRetry = false): void {
+    if (!isRetry) {
+      const user: ChatMessage = { id: `m${++this.seq}`, sessionId, role: "user", text, meta, status: "done", createdAt: Date.now() };
+      this.messages[sessionId]!.push(user);
+      this.emit({ t: "message.added", message: user });
+    }
+    this.emit({ t: "session.status", sessionId, warm: true, busy: true });
+    const i = this.replyIndex[sessionId] ?? 0;
+    this.replyIndex[sessionId] = i + 1;
+    const reply = REPLIES[i % REPLIES.length]!;
+    const tutor: ChatMessage = { id: `m${++this.seq}`, sessionId, role: "tutor", text: "", status: "streaming", createdAt: Date.now() };
+    this.messages[sessionId]!.push(tutor);
+    let pos = 0;
+    const failAt = this.mode === "error" ? Math.floor(reply.length / 2) : Infinity;
+    const tick = () => {
+      if (pos >= failAt) return this.finish("error", "Claude Code exited unexpectedly");
+      if (pos >= reply.length) return this.finish("done");
+      const n = 3 + Math.floor(Math.random() * 10);
+      const chunk = reply.slice(pos, pos + n);
+      pos += n;
+      tutor.text += chunk;
+      this.emit({ t: "tutor.delta", sessionId, messageId: tutor.id, text: chunk });
+      this.stream!.timer = setTimeout(tick, 18 + Math.random() * 30);
+    };
+    this.stream = { sessionId, messageId: tutor.id, timer: setTimeout(() => {
+      this.emit({ t: "message.added", message: { ...tutor } });
+      tick();
+    }, 600) };
+  }
+
+  private finish(status: ChatMessage["status"], error?: string): void {
+    const st = this.stream;
+    if (!st) return;
+    clearTimeout(st.timer);
+    this.stream = null;
+    const m = this.messages[st.sessionId]?.find((x) => x.id === st.messageId);
+    if (m) Object.assign(m, { status, error });
+    const s = this.sessions.find((x) => x.id === st.sessionId);
+    if (s) s.updatedAt = Date.now();
+    this.emit({ t: "tutor.done", sessionId: st.sessionId, messageId: st.messageId, status, error, timing: { ttftMs: 600 } });
+    this.emit({ t: "session.status", sessionId: st.sessionId, warm: true, busy: false });
+  }
+}
+
+export function installMockServer(mode: string): void {
+  let socket: MockSocket | null = null;
+  // One fake server per page; reconnects reuse its state.
+  setSocketFactory(() => {
+    if (socket) {
+      const s = socket;
+      s.readyState = 0;
+      setTimeout(() => {
+        s.readyState = 1;
+        s.onopen?.({});
+      }, 60);
+      return s;
+    }
+    return (socket = new MockSocket(mode));
+  });
+  console.info("[maestro] Using the mock server. Modes: ?mock, ?mock=login, ?mock=install, ?mock=error");
+}
