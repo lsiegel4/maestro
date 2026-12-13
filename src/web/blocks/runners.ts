@@ -1,5 +1,7 @@
 // Running student code. Student code only ever runs inside a dedicated Web Worker built
-// from a Blob, never on the main thread.
+// from a Blob, never on the main thread. The workers live inside a sandboxed iframe with
+// an opaque origin and a strict CSP, so student code can't reach this page, its storage
+// or the local Maestro server (which refuses any origin but its own).
 //  - JavaScript: a fresh worker per run (clean globals every time), hard timeout.
 //  - Python: one shared Pyodide worker per page, loaded from the CDN on the first run.
 //    A stuck run is killed by terminating the worker; a fresh one starts in the background.
@@ -149,7 +151,7 @@ export function jsWorkerMain(): void {
       ? { name: String(e.name || "Error"), message: String(e.message), stack: String(e.stack || "") }
       : { name: "", message: "Threw " + show(e, 1, new Set()) };
 
-  // Best-effort: no network or storage from student code (it runs on the same origin).
+  // Defense in depth: the sandbox already cuts off network and storage; drop the APIs too.
   const BLOCKED = ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts", "indexedDB", "caches", "BroadcastChannel", "Worker", "SharedWorker", "WebTransport"];
   for (let o = scope; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
     for (const k of BLOCKED) {
@@ -203,7 +205,7 @@ export function jsWorkerMain(): void {
   };
 }
 
-/** The Python runner (inside a module worker): loads Pyodide on "init", then serves "run". */
+/** The Python runner (inside a classic worker): loads Pyodide on "init", then serves "run". */
 export function pyWorkerMain(): void {
   const scope: any = self;
   const post = scope.postMessage.bind(scope);
@@ -244,7 +246,8 @@ export function pyWorkerMain(): void {
     const msg = e.data;
     if (msg.type === "init") {
       try {
-        // Pyodide only supports module workers; import() comes from the plain-string prelude.
+        // Pyodide ships as an ES module; import() comes from the plain-string prelude. (A module
+        // worker would be simpler, but browsers refuse those from an opaque-origin sandbox.)
         const mod = await scope.__maestroImport(msg.indexURL + "pyodide.mjs");
         delete scope.__maestroImport;
         py = await mod.loadPyodide({ indexURL: msg.indexURL });
@@ -253,7 +256,7 @@ export function pyWorkerMain(): void {
         py.setStdin({ error: true });
         py.runPython(HELPER, { filename: "<maestro>" });
         evalHelper = py.globals.get("_maestro_eval");
-        // Best-effort: no network from student code once Python is up.
+        // Defense in depth (see the sandbox): no network from student code once Python is up.
         const BLOCKED = ["fetch", "XMLHttpRequest", "WebSocket", "EventSource", "importScripts", "indexedDB", "caches", "BroadcastChannel", "Worker", "SharedWorker", "WebTransport"];
         for (let o = scope; o && o !== Object.prototype; o = Object.getPrototypeOf(o)) {
           for (const k of BLOCKED) {
@@ -318,26 +321,156 @@ export function pyWorkerMain(): void {
   };
 }
 
-const workerUrls = new Map<() => void, string>();
-
 /** Kept as a plain string so no bundler ever rewrites this import(). */
 const PY_PRELUDE = "self.__maestroImport = (url) => import(url);\n";
 
-function workerUrl(main: () => void, prelude = ""): string {
-  let url = workerUrls.get(main);
-  if (!url) {
-    url = URL.createObjectURL(new Blob([`${prelude}(${main.toString()})();\n`], { type: "text/javascript" }));
-    workerUrls.set(main, url);
-  }
-  return url;
+// ---------------------------------------------------------------------------------
+// The sandbox: a hidden iframe (sandbox="allow-scripts", no allow-same-origin) that
+// creates the workers and relays their messages. Workers made from its blob URLs share
+// its opaque origin and inherit its CSP: network only to the Pyodide CDN.
+
+/** The sandbox page's script (serialized like the worker programs). Exported for tests. */
+export function sandboxMain(): void {
+  const workers = new Map<number, Worker>();
+  const urls = new Map<string, string>();
+  const send = (msg: unknown) => parent.postMessage(msg, "*");
+  addEventListener("message", (e: MessageEvent) => {
+    if (e.source !== parent) return;
+    const m = e.data;
+    if (!m || typeof m !== "object") return;
+    if (m.op === "spawn") {
+      let w: Worker;
+      try {
+        let url = urls.get(m.key);
+        if (!url) {
+          url = URL.createObjectURL(new Blob([m.source], { type: "text/javascript" }));
+          urls.set(m.key, url);
+        }
+        w = new Worker(url, m.options);
+      } catch (err: any) {
+        send({ id: m.id, kind: "error", start: true, message: String((err && err.message) || err) });
+        return;
+      }
+      workers.set(m.id, w);
+      w.onmessage = (ev) => send({ id: m.id, kind: "message", data: ev.data });
+      w.onmessageerror = () => send({ id: m.id, kind: "error", message: "A result couldn't be read." });
+      w.onerror = (ev) => {
+        ev.preventDefault();
+        send({ id: m.id, kind: "error", message: ev.message || "" });
+      };
+    } else if (m.op === "post") {
+      workers.get(m.id)?.postMessage(m.data);
+    } else if (m.op === "terminate") {
+      workers.get(m.id)?.terminate();
+      workers.delete(m.id);
+    }
+  });
+  send({ kind: "ready" });
 }
+
+const SANDBOX_CSP = [
+  "default-src 'none'",
+  // Student JS runs through eval/AsyncFunction; Pyodide needs WebAssembly and its CDN.
+  `script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob: https://cdn.jsdelivr.net`,
+  "worker-src blob:",
+  "connect-src https://cdn.jsdelivr.net",
+].join("; ");
+
+const SANDBOX_HTML = `<!doctype html><meta http-equiv="Content-Security-Policy" content="${SANDBOX_CSP}"><script>(${sandboxMain.toString()})();</script>`;
+const SANDBOX_START_MS = 10_000;
+
+interface FramedWorker {
+  onmessage: ((data: unknown) => void) | null;
+  /** `start` is true when the worker could not be created at all. */
+  onerror: ((message: string, start: boolean) => void) | null;
+}
+
+const framed = new Map<number, FramedWorker>();
+let sandbox: Promise<Window> | null = null;
+let nextWorkerId = 1;
+
+function sandboxWindow(): Promise<Window> {
+  if (sandbox) return sandbox;
+  const frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("aria-hidden", "true");
+  frame.tabIndex = -1;
+  frame.title = "Code runner";
+  frame.style.display = "none";
+  frame.srcdoc = SANDBOX_HTML;
+  let onMessage: (e: MessageEvent) => void = () => {};
+  const ready = new Promise<Window>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("The code runner didn't start.")), SANDBOX_START_MS);
+    onMessage = (e: MessageEvent) => {
+      if (e.source !== frame.contentWindow || !e.data || typeof e.data !== "object") return;
+      const m = e.data as { kind?: string; id?: number; data?: unknown; message?: string; start?: boolean };
+      if (m.kind === "ready") {
+        clearTimeout(timer);
+        resolve(frame.contentWindow!);
+        return;
+      }
+      const w = framed.get(Number(m.id));
+      if (!w) return;
+      if (m.kind === "message") w.onmessage?.(m.data);
+      else if (m.kind === "error") w.onerror?.(String(m.message ?? ""), !!m.start);
+    };
+  });
+  window.addEventListener("message", onMessage);
+  ready.catch(() => {
+    window.removeEventListener("message", onMessage);
+    frame.remove();
+    if (sandbox === ready) sandbox = null;
+  });
+  sandbox = ready;
+  document.body.appendChild(frame);
+  return ready;
+}
+
+/** A worker inside the sandbox. Calls made before it starts are queued in order. */
+class SandboxWorker implements FramedWorker {
+  onmessage: ((data: unknown) => void) | null = null;
+  onerror: ((message: string, start: boolean) => void) | null = null;
+  private readonly id = nextWorkerId++;
+  private dead = false;
+  private readonly win: Promise<Window | null>;
+
+  constructor(main: () => void, options: WorkerOptions, prelude = "") {
+    framed.set(this.id, this);
+    const source = `${prelude}(${main.toString()})();\n`;
+    this.win = sandboxWindow().then(
+      (w) => {
+        if (!this.dead) w.postMessage({ op: "spawn", id: this.id, key: options.name ?? "", source, options }, "*");
+        return w;
+      },
+      (err: Error) => {
+        if (!this.dead) this.onerror?.(err.message, true);
+        return null;
+      },
+    );
+  }
+
+  postMessage(data: unknown) {
+    void this.win.then((w) => {
+      if (w && !this.dead) w.postMessage({ op: "post", id: this.id, data }, "*");
+    });
+  }
+
+  terminate() {
+    if (this.dead) return;
+    this.dead = true;
+    framed.delete(this.id);
+    void this.win.then((w) => w?.postMessage({ op: "terminate", id: this.id }, "*"));
+  }
+}
+
+const RUNNER_UNAVAILABLE = "Code can't run in this browser right now. Try reloading the page.";
 
 // ---------------------------------------------------------------------------------
 // JavaScript
 
 export function runJs(code: string, calls: string[], timeoutMs = JS_TIMEOUT_MS): RunHandle {
   const run = emptyRun(calls.length);
-  const worker = new Worker(workerUrl(jsWorkerMain), { name: "maestro-js" });
+  const worker = new SandboxWorker(jsWorkerMain, { name: "maestro-js" });
   let finished = false;
   let settle!: (r: RawRun) => void;
   const promise = new Promise<RawRun>((resolve) => (settle = resolve));
@@ -355,12 +488,12 @@ export function runJs(code: string, calls: string[], timeoutMs = JS_TIMEOUT_MS):
     run.timedOut = true;
     finish();
   }, timeoutMs);
-  worker.onmessage = (e) => {
-    if (collectMessage(run, e.data)) finish();
+  worker.onmessage = (data) => {
+    if (collectMessage(run, data)) finish();
   };
-  worker.onerror = (e) => {
-    e.preventDefault();
-    run.error ??= { name: "Error", message: e.message || "The code runner stopped unexpectedly." };
+  worker.onerror = (message, start) => {
+    if (start) run.unavailable = RUNNER_UNAVAILABLE;
+    else run.error ??= { name: "Error", message: message || "The code runner stopped unexpectedly." };
     finish();
   };
   worker.postMessage({ code, calls });
@@ -376,14 +509,14 @@ export function runJs(code: string, calls: string[], timeoutMs = JS_TIMEOUT_MS):
 // Python
 
 class PythonHost {
-  private worker: Worker | null = null;
+  private worker: SandboxWorker | null = null;
   private ready: Promise<void> | null = null;
   private isUp = false;
   private everUp = false;
   private queue: Promise<unknown> = Promise.resolve();
 
   private start(): Promise<void> {
-    const worker = new Worker(workerUrl(pyWorkerMain, PY_PRELUDE), { type: "module", name: "maestro-python" });
+    const worker = new SandboxWorker(pyWorkerMain, { name: "maestro-python" }, PY_PRELUDE);
     this.worker = worker;
     this.isUp = false;
     const ready = new Promise<void>((resolve, reject) => {
@@ -397,20 +530,17 @@ class PythonHost {
         reject(new Error(message));
       };
       const timer = setTimeout(() => fail("Python took too long to load."), PY_LOAD_TIMEOUT_MS);
-      worker.onmessage = (e) => {
-        const type = (e.data as { type?: string } | null)?.type;
+      worker.onmessage = (data) => {
+        const type = (data as { type?: string } | null)?.type;
         if (type === "ready") {
           clearTimeout(timer);
           this.isUp = this.everUp = true;
           resolve();
         } else if (type === "init-error") {
-          fail(String((e.data as { error?: WorkerError }).error?.message ?? "Python failed to load."));
+          fail(String((data as { error?: WorkerError }).error?.message ?? "Python failed to load."));
         }
       };
-      worker.onerror = (e) => {
-        e.preventDefault();
-        fail(e.message || "Python failed to load.");
-      };
+      worker.onerror = (message) => fail(message || "Python failed to load.");
     });
     this.ready = ready;
     worker.postMessage({ type: "init", indexURL: PYODIDE_INDEX_URL });
@@ -450,16 +580,15 @@ class PythonHost {
         this.start().catch(() => undefined);
         resolve(run);
       }, PY_TIMEOUT_MS);
-      worker.onmessage = (e) => {
-        if (collectMessage(run, e.data)) {
+      worker.onmessage = (data) => {
+        if (collectMessage(run, data)) {
           clearTimeout(timer);
           resolve(run);
         }
       };
-      worker.onerror = (e) => {
-        e.preventDefault();
+      worker.onerror = (message) => {
         clearTimeout(timer);
-        run.error ??= { name: "Error", message: e.message || "Python stopped unexpectedly." };
+        run.error ??= { name: "Error", message: message || "Python stopped unexpectedly." };
         this.kill();
         resolve(run);
       };
