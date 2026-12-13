@@ -6,7 +6,7 @@
 // so raw LaTeX never flashes.
 
 import { memo, useMemo, type ReactNode } from "react";
-import { renderMath } from "./math";
+import { renderMath, useMathReady } from "./math";
 
 // ---------------------------------------------------------------- block level
 
@@ -374,9 +374,11 @@ function wrapEmphasis(n: number, c: Inline[]): Inline {
 // ---------------------------------------------------------------- rendering
 
 function MathSpan({ tex, display }: { tex: string; display: boolean }) {
-  return (
-    <span className={display ? "math math-display" : "math"} dangerouslySetInnerHTML={{ __html: renderMath(tex, display) }} />
-  );
+  const html = useMathReady() ? renderMath(tex, display) : null;
+  const className = display ? "math math-display" : "math";
+  // Until KaTeX arrives (a moment, at most), show the source rather than nothing.
+  if (html === null) return <span className={className}>{tex}</span>;
+  return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 export function renderInline(nodes: Inline[]): ReactNode[] {

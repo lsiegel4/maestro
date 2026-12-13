@@ -108,7 +108,8 @@ Body is one JSON object.
 ```
 
 - `lang`: `js`, `python` or `text`. Code runs in the browser (JS in a Web Worker,
-  Python in Pyodide loaded on first use) with a timeout. `text` exercises (math work,
+  Python in Pyodide loaded on first use) with a timeout, inside a sandboxed iframe with
+  an opaque origin: it can't reach the app, its storage or the local server. `text` exercises (math work,
   writing, translation) are a text area sent to the tutor.
 - `tests` compare `call` evaluated in the student's code against `expect` (deep equal).
 - Results go back to the tutor as a compact message, including the student's code.

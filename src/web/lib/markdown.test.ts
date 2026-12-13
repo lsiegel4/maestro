@@ -1,7 +1,8 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { Markdown, parseBlocks, parseInline } from "./markdown";
+import { loadMath } from "./math";
 
 const html = (text: string, streaming = false) => renderToStaticMarkup(createElement(Markdown, { text, streaming }));
 
@@ -115,6 +116,8 @@ describe("parseInline", () => {
 });
 
 describe("Markdown rendering", () => {
+  beforeAll(() => loadMath());
+
   it("escapes HTML in model text", () => {
     const out = html('<script>alert("x")</script> <img src=x onerror=alert(1)>');
     expect(out).not.toContain("<script>");
