@@ -286,6 +286,54 @@
     opacity: 1;
   }
 }
+.rail-more {
+  flex: none;
+  margin-top: auto;
+  padding: var(--s-4) var(--s-4) var(--s-5) var(--s-5);
+  border-top: 1px solid var(--rule);
+}
+.rail-more-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+.rail-more-hint {
+  margin: 2px 0 var(--s-3);
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+.rail-more-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.rail-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.rail-chip:hover {
+  border-color: var(--rule-strong);
+  color: var(--ink);
+}
+.rail-chip[aria-pressed="true"] {
+  padding-left: 6px;
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--paper);
+}
+.rail-chip .icon {
+  width: 14px;
+  height: 14px;
+}
 .rail-item.confirming {
   flex-direction: column;
   align-items: stretch;
@@ -544,6 +592,10 @@
 
 .chip-line {
   margin: 0 0 0.7em;
+}
+.remember-note {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
 }
 .board-chip,
 .skills-note {
@@ -966,13 +1018,12 @@
 /* ---------------------------------------------------------------- board panel */
 
 .board-panel {
-  --board-w: clamp(45cqi, 100cqi - 40rem, 62cqi);
+  --board-w: clamp(50cqi, 100cqi - 28rem, 68cqi);
   flex: 0 0 var(--board-w);
   min-width: 0;
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  justify-content: center;
   border-left: 1px solid var(--rule);
 }
 .board-panel[data-enter] {
@@ -990,12 +1041,17 @@
 .board-body {
   /* Fixed width so the board never resizes while the panel animates open. */
   width: var(--board-w);
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   padding: var(--s-4) var(--s-5);
 }
+/* The board fills the panel; its camera fits the drawing to whatever shape that is. */
 .board-frame {
-  width: min(100%, (100dvh - var(--topbar-h) - 120px) * 5 / 3);
-  aspect-ratio: 5 / 3;
-  margin-inline: auto;
+  flex: 1 1 auto;
+  min-height: 0;
+  width: 100%;
   border-radius: var(--r-lg);
   background: var(--slate);
   overflow: hidden;
@@ -1009,8 +1065,8 @@
   align-items: center;
   flex-wrap: wrap;
   gap: var(--s-2);
-  width: min(100%, (100dvh - var(--topbar-h) - 120px) * 5 / 3);
-  margin: var(--s-3) auto 0;
+  width: 100%;
+  margin-top: var(--s-3);
 }
 .spacer {
   flex: 1 1 auto;
@@ -1030,6 +1086,92 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------- spaced review */
+
+.review-cue {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s-3);
+  width: 100%;
+  margin-top: var(--s-6, 2.5rem);
+  padding: 14px 18px;
+  border: 1px solid var(--rule-strong);
+  border-radius: var(--r-lg);
+  background: var(--paper-2);
+  text-align: left;
+  cursor: pointer;
+}
+.review-cue:hover:not(:disabled) {
+  border-color: var(--ink-3);
+}
+.review-cue:disabled {
+  opacity: 0.5;
+}
+.review-cue-title {
+  font-weight: 600;
+}
+.review-cue-meta {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.review {
+  width: min(100%, 36rem);
+  margin: auto 0;
+  padding-bottom: 8vh;
+}
+.review-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--s-4);
+}
+.review-progress {
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+}
+.review-card {
+  animation: fade-in var(--t-med) var(--ease);
+}
+.review-topic {
+  margin: 0 0 var(--s-2);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.review-front {
+  margin: 0;
+  font-size: var(--text-xl, 1.5rem);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.review-back {
+  margin: var(--s-5) 0 0;
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--rule);
+  font-size: var(--text-lg);
+  line-height: 1.5;
+  animation: fade-in var(--t-med) var(--ease);
+}
+.review-hint {
+  margin: var(--s-3) 0 0;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.review-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-5);
+}
+.review-actions kbd {
+  margin-left: var(--s-2);
+  font: inherit;
+  font-size: var(--text-xs);
+  opacity: 0.6;
 }
 
 /* ---------------------------------------------------------------- start & first-run screens */
@@ -1188,9 +1330,13 @@
     width: 100%;
     padding: 0 var(--s-3) var(--s-3);
   }
-  .board-frame,
-  .board-tools {
-    width: min(100%, 42dvh * 5 / 3);
+  .board-frame {
+    flex: none;
+    height: 42dvh;
+  }
+  /* The board bar above already names the board. */
+  .board-frame .mb-title-tag {
+    display: none;
   }
   .transcript-inner,
   .composer-wrap {

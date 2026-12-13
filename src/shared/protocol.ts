@@ -1,6 +1,9 @@
 // WebSocket protocol between the local Maestro server and the browser UI.
 // One socket per browser tab at ws://127.0.0.1:<port>/ws, JSON text frames.
 
+import type { LearningPref } from "./prefs.js";
+import type { ReviewCard, ReviewRating } from "./review.js";
+
 export type ProviderId = "claude-code";
 export type ModelId = "haiku" | "sonnet" | "opus";
 export type Effort = "off" | "low" | "medium" | "high";
@@ -86,7 +89,14 @@ export type ClientMsg =
   | { t: "message.send"; sessionId: string; text: string; meta?: MessageMeta }
   | { t: "turn.interrupt"; sessionId: string }
   /** Re-run the last student message after a failed or interrupted reply (replaces that reply). */
-  | { t: "turn.retry"; sessionId: string };
+  | { t: "turn.retry"; sessionId: string }
+  /** Tools and techniques the student wants to see more of (a tilt, not a filter). Sent on connect and on change. */
+  | { t: "prefs.set"; more: LearningPref[] }
+  /** Ask for review.status (due counts change with the clock, not only with events). */
+  | { t: "review.check" }
+  /** Ask for the cards due now (answered with review.cards). */
+  | { t: "review.start" }
+  | { t: "review.grade"; cardId: string; rating: ReviewRating };
 
 // ---- server -> client ----
 export type ServerMsg =
@@ -94,11 +104,13 @@ export type ServerMsg =
   | { t: "sessions"; sessions: SessionSummary[] }
   | { t: "session.created"; session: SessionSummary; requestId?: string }
   | { t: "session.state"; session: SessionSummary; messages: ChatMessage[] }
-  | { t: "session.status"; sessionId: string; warm: boolean; busy: boolean }
+  | { t: "session.status"; sessionId: string; warm: boolean; busy: boolean; /** The model is reasoning (hidden) before its first visible word. */ thinking?: boolean }
   | { t: "message.added"; message: ChatMessage }
   | { t: "message.removed"; sessionId: string; messageId: string }
   | { t: "tutor.delta"; sessionId: string; messageId: string; text: string }
   | { t: "tutor.done"; sessionId: string; messageId: string; status: MessageStatus; error?: string; timing?: TurnTiming }
+  | { t: "review.status"; due: number; total: number; nextDue: number | null }
+  | { t: "review.cards"; cards: ReviewCard[] }
   | { t: "error"; message: string; sessionId?: string };
 
 export const DEFAULT_TITLE = "New session";

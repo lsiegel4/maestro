@@ -7,6 +7,7 @@
 
 import type { ChatMessage, ClientMsg, ProviderStatus, ServerMsg, SessionSummary } from "../../shared/protocol";
 import { MODEL_OPTIONS } from "../../shared/protocol";
+import type { ReviewCard } from "../../shared/review";
 import { setSocketFactory, type SocketLike } from "./socket";
 
 const REPLIES = [
@@ -100,6 +101,14 @@ class MockSocket implements SocketLike {
   private stream: { sessionId: string; messageId: string; timer: ReturnType<typeof setTimeout> } | null = null;
   private fixed = false;
   private seq = 0;
+  private cards: ReviewCard[] = [
+    { id: "k1", topic: "How recursion works", front: "What stops a recursive function from calling itself forever?", back: "A base case: an input it answers directly, without another call." },
+    { id: "k2", topic: "How recursion works", front: "What must each recursive call do to its input?", back: "Move it closer to the base case, or it never gets there." },
+    { id: "k3", topic: "Spanish preterite vs. imperfect", front: "“Cuando era niño, ___ (jugar) al fútbol.” Which tense, and why?", back: "Imperfect (jugaba): a habit in the past, with no clear start or end." },
+  ];
+  private reviewStatus(): ServerMsg {
+    return { t: "review.status", due: this.cards.length, total: 3, nextDue: this.cards.length ? null : Date.now() + 86_400_000 };
+  }
 
   constructor(private mode: string) {
     setTimeout(() => {
@@ -127,7 +136,15 @@ class MockSocket implements SocketLike {
       case "hello":
         this.emit({ t: "providers", providers: [provider(this.mode, this.fixed)] });
         this.emit({ t: "sessions", sessions: this.sessions });
+        this.emit(this.reviewStatus());
         return;
+      case "review.check":
+        return this.emit(this.reviewStatus());
+      case "review.start":
+        return this.emit({ t: "review.cards", cards: this.cards.slice() });
+      case "review.grade":
+        this.cards = this.cards.filter((c) => c.id !== msg.cardId);
+        return this.emit(this.reviewStatus());
       case "provider.login":
         // Pretend the browser sign-in takes a couple of seconds.
         this.emit({ t: "providers", providers: [{ ...provider(this.mode, false), signingIn: true, signInUrl: "https://claude.ai/" }] });
@@ -177,6 +194,8 @@ class MockSocket implements SocketLike {
       case "turn.interrupt":
         if (this.stream?.sessionId === msg.sessionId) this.finish("interrupted");
         return;
+      case "prefs.set":
+        return;
       case "turn.retry": {
         const list = this.messages[msg.sessionId];
         const last = list?.at(-1);
@@ -214,10 +233,14 @@ class MockSocket implements SocketLike {
       this.emit({ t: "tutor.delta", sessionId, messageId: tutor.id, text: chunk });
       this.stream!.timer = setTimeout(tick, 18 + Math.random() * 30);
     };
+    // Like the real tutor: a short hidden-reasoning pause, then the reply streams.
     this.stream = { sessionId, messageId: tutor.id, timer: setTimeout(() => {
-      this.emit({ t: "message.added", message: { ...tutor } });
-      tick();
-    }, 600) };
+      this.emit({ t: "session.status", sessionId, warm: true, busy: true, thinking: true });
+      this.stream!.timer = setTimeout(() => {
+        this.emit({ t: "message.added", message: { ...tutor } });
+        tick();
+      }, 1200);
+    }, 300) };
   }
 
   private finish(status: ChatMessage["status"], error?: string): void {
@@ -229,7 +252,7 @@ class MockSocket implements SocketLike {
     if (m) Object.assign(m, { status, error });
     const s = this.sessions.find((x) => x.id === st.sessionId);
     if (s) s.updatedAt = Date.now();
-    this.emit({ t: "tutor.done", sessionId: st.sessionId, messageId: st.messageId, status, error, timing: { ttftMs: 600 } });
+    this.emit({ t: "tutor.done", sessionId: st.sessionId, messageId: st.messageId, status, error, timing: { ttftMs: 1500 } });
     this.emit({ t: "session.status", sessionId: st.sessionId, warm: true, busy: false });
   }
 }

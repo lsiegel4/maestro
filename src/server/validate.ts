@@ -1,4 +1,5 @@
 // Strict parsing of browser messages: unknown shapes are rejected, meta is whitelisted.
+import { LEARNING_PREFS, isLearningPref, normalizePrefs } from "../shared/prefs.js";
 import { EFFORT_OPTIONS, MODEL_OPTIONS, type ClientMsg, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
 
 const MODELS = new Set<string>(MODEL_OPTIONS.map((m) => m.id));
@@ -66,6 +67,15 @@ export function parseClientMsg(raw: string): Result {
     case "session.update":
       if (!id(v.sessionId) || !optModel(v.model) || !optEffort(v.effort) || !optStr(v.title, 200)) return bad;
       return { ok: true, msg: { t: v.t, sessionId: v.sessionId, model: v.model as ModelId | undefined, effort: v.effort as Effort | undefined, title: v.title as string | undefined } };
+    case "review.check":
+    case "review.start":
+      return { ok: true, msg: { t: v.t } };
+    case "review.grade":
+      if (!id(v.cardId) || (v.rating !== 1 && v.rating !== 2 && v.rating !== 3)) return bad;
+      return { ok: true, msg: { t: v.t, cardId: v.cardId, rating: v.rating } };
+    case "prefs.set":
+      if (!Array.isArray(v.more) || v.more.length > LEARNING_PREFS.length || !v.more.every(isLearningPref)) return bad;
+      return { ok: true, msg: { t: v.t, more: normalizePrefs(v.more) } };
     case "message.send": {
       if (!id(v.sessionId) || !str(v.text, MAX_TEXT)) return bad;
       const meta = parseMeta(v.meta);

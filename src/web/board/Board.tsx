@@ -4,6 +4,7 @@
 import "katex/dist/katex.min.css";
 import "./board.css";
 import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { Camera } from "./camera";
 import { BoardEngine } from "./engine";
 import { renderPNG } from "./export";
 import { InkSurface } from "./ink";
@@ -23,6 +24,8 @@ export interface BoardProps {
   /** Student can draw on top of the board with pointer/pen. */
   inkEnabled?: boolean;
   onInkChange?: (hasInk: boolean) => void;
+  /** Fill the parent's height instead of keeping a 5:3 box; the camera fits the drawing to it. */
+  fill?: boolean;
 }
 
 export interface BoardHandle {
@@ -36,8 +39,9 @@ let instances = 0;
 const reducedMotionQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null);
 
 export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, ref) {
-  const { source, mode, title, live, inkEnabled = false, onInkChange } = props;
+  const { source, mode, title, live, inkEnabled = false, onInkChange, fill = false } = props;
   const rootRef = useRef<HTMLDivElement>(null);
+  const surfaceRef = useRef<HTMLDivElement>(null);
   const stageHostRef = useRef<HTMLDivElement>(null);
   const inkSvgRef = useRef<SVGSVGElement>(null);
   const stageRef = useRef<Stage | null>(null);
@@ -57,9 +61,10 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
     colorsRef.current = colors;
     const stage = new Stage(host, colors.palette, `mb${++instances}`);
     const mq = reducedMotionQuery();
+    const camera = new Camera([stage.svg, inkSvgRef.current!], surfaceRef.current!, () => !!mq?.matches);
+    stage.setCamera(camera);
     const eng = new BoardEngine({ stage, mode, reducedMotion: !!mq?.matches, ready: whenHandFontReady() });
     const t = latest.current.title;
-    stage.setTitle(t ? SceneBuilder.title(t) : null);
     stage.setLabel(t ? `Chalkboard: ${t}` : "Chalkboard");
     eng.setSource(latest.current.source, latest.current.live);
     const onMq = () => eng.setReducedMotion(!!mq?.matches);
@@ -71,6 +76,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
     return () => {
       mq?.removeEventListener?.("change", onMq);
       eng.destroy();
+      camera.destroy();
       stage.destroy();
       stageRef.current = null;
       engineRef.current = null;
@@ -84,7 +90,6 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
   useLayoutEffect(() => {
     const stage = stageRef.current;
     if (!stage) return;
-    stage.setTitle(title ? SceneBuilder.title(title) : null);
     stage.setLabel(title ? `Chalkboard: ${title}` : "Chalkboard");
   }, [title, engine]);
 
@@ -126,10 +131,15 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
 
   const surface = surfaceLayers();
   return (
-    <div className="mb-root" ref={rootRef}>
-      <div className="mb-board" style={surface ? { backgroundImage: `url(${surface.grain}), url(${surface.haze})` } : undefined}>
+    <div className="mb-root" ref={rootRef} data-fill={fill || undefined}>
+      <div className="mb-board" ref={surfaceRef} style={surface ? { backgroundImage: `url(${surface.grain}), url(${surface.haze})` } : undefined}>
         <div className="mb-stage" ref={stageHostRef} />
-        <svg className="mb-ink" ref={inkSvgRef} viewBox="0 0 1000 600" data-enabled={inkEnabled} aria-hidden={!inkEnabled} aria-label={inkEnabled ? "Drawing area: sketch on the board" : undefined} />
+        {title && (
+          <span className="mb-title-tag" aria-hidden="true">
+            {title}
+          </span>
+        )}
+        <svg className="mb-ink" ref={inkSvgRef} data-enabled={inkEnabled} aria-hidden={!inkEnabled} aria-label={inkEnabled ? "Drawing area: sketch on the board" : undefined} />
       </div>
       {mode === "explainer" && engine && <Player engine={engine} />}
     </div>
@@ -162,10 +172,10 @@ function Player({ engine }: { engine: BoardEngine }) {
         {caption || (n === 0 ? "Getting the walkthrough ready…" : " ")}
       </p>
       <div className="mb-controls">
-        <button type="button" className="mb-btn" onClick={() => engine.toggle()} disabled={!canPlay} aria-label={s.playing ? "Pause" : s.done ? "Play again from the start" : "Play"}>
+        <button type="button" className="mb-board-btn" onClick={() => engine.toggle()} disabled={!canPlay} aria-label={s.playing ? "Pause" : s.done ? "Play again from the start" : "Play"}>
           {s.playing ? <PauseIcon /> : <PlayIcon />}
         </button>
-        <button type="button" className="mb-btn" onClick={() => engine.replay()} disabled={!canPlay} aria-label="Replay from the start">
+        <button type="button" className="mb-board-btn" onClick={() => engine.replay()} disabled={!canPlay} aria-label="Replay from the start">
           <ReplayIcon />
         </button>
         <ol className="mb-steps" aria-label="Steps">

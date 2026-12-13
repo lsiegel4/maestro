@@ -1,10 +1,11 @@
 import { memo, useEffect, useRef, useState } from "react";
+import { LEARNING_PREFS } from "../../shared/prefs";
 import type { SessionSummary } from "../../shared/protocol";
 import { relativeTime } from "../lib/time";
-import { deleteSession, newChat, openSession } from "../store/actions";
+import { deleteSession, newChat, openSession, toggleMore } from "../store/actions";
 import { useStore } from "../store/store";
 import { useNow } from "./hooks";
-import { PlusIcon, TrashIcon } from "./icons";
+import { CheckIcon, PlusIcon, TrashIcon } from "./icons";
 
 export function ChatsRail({ onNavigate }: { onNavigate(): void }) {
   const sessions = useStore((s) => s.sessions);
@@ -36,7 +37,32 @@ export function ChatsRail({ onNavigate }: { onNavigate(): void }) {
           ))}
         </ul>
       )}
+      <MorePicks />
     </nav>
+  );
+}
+
+/** "Show me more": tools the student wants more often. A tilt for the tutor, not a filter. */
+function MorePicks() {
+  const more = useStore((s) => s.more);
+  return (
+    <section className="rail-more" aria-labelledby="rail-more-title">
+      <h2 id="rail-more-title" className="rail-more-title">
+        Show me more
+      </h2>
+      <p className="rail-more-hint">Your tutor leans on what you pick.</p>
+      <div className="rail-more-list">
+        {LEARNING_PREFS.map((p) => {
+          const on = more.includes(p.id);
+          return (
+            <button key={p.id} type="button" className="rail-chip" aria-pressed={on} onClick={() => toggleMore(p.id)}>
+              {on && <CheckIcon />}
+              {p.label}
+            </button>
+          );
+        })}
+      </div>
+    </section>
   );
 }
 

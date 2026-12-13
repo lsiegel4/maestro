@@ -1,0 +1,125 @@
+// Board legibility linter. Pure (no DOM): runs the real scene builder with estimated text
+// widths and reports what would make a board hard to read. Used by the tutor evals; cheap
+// enough to run in the UI later (e.g. to warn or auto-fit).
+
+import type { Box } from "./geometry";
+import { estimateWidth } from "./measure";
+import { parseLine } from "./parse";
+import { BOARD_H, BOARD_W, SceneBuilder, type SceneElement } from "./scene";
+
+export type LintKind = "parse" | "bounds" | "overlap" | "crowded" | "tiny-text" | "sparse";
+
+export interface LintIssue {
+  kind: LintKind;
+  severity: "error" | "warn";
+  detail: string;
+  /** 1-based line in the board source, when the issue belongs to one line. */
+  line?: number;
+}
+
+export interface LintReport {
+  /** Elements visible at the end (after clear/erase). */
+  elements: number;
+  texts: number;
+  /** Fraction of the canvas covered by the content's bounding box (0..1). */
+  coverage: number;
+  contentBox: Box | null;
+  issues: LintIssue[];
+}
+
+const MAX_ELEMENTS_WARN = 14;
+const MAX_ELEMENTS_ERROR = 22;
+const SMALL_TEXT = 20; // px on the 1000-wide canvas: ~12px on a 600px-wide panel
+const OVERLAP_FRACTION = 0.2;
+const BOUNDS_SLACK = 6;
+
+interface Placed {
+  el: SceneElement;
+  line: number;
+  dx: number;
+  dy: number;
+}
+
+const area = (b: Box) => Math.max(0, b.w) * Math.max(0, b.h);
+const shift = (b: Box, dx: number, dy: number): Box => ({ x: b.x + dx, y: b.y + dy, w: b.w, h: b.h });
+
+function intersection(a: Box, b: Box): number {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  return w > 0 && h > 0 ? w * h : 0;
+}
+
+function textBoxes(p: Placed): { box: Box; size: number }[] {
+  const out: { box: Box; size: number }[] = [];
+  for (const prim of p.el.prims) {
+    if (prim.t === "text" || prim.t === "eq") out.push({ box: shift(prim.box, p.dx, p.dy), size: prim.size });
+  }
+  return out;
+}
+
+export function lintBoard(source: string): LintReport {
+  const issues: LintIssue[] = [];
+  const builder = new SceneBuilder(estimateWidth);
+  let placed: Placed[] = [];
+
+  source.split("\n").forEach((raw, i) => {
+    const line = i + 1;
+    if (!raw.trim()) return;
+    const cmd = parseLine(raw);
+    if (!cmd) {
+      issues.push({ kind: "parse", severity: "error", detail: `unreadable line: ${raw.trim().slice(0, 60)}`, line });
+      return;
+    }
+    for (const a of builder.push(cmd, raw)) {
+      if (a.type === "add") placed.push({ el: a.el, line, dx: 0, dy: 0 });
+      else if (a.type === "clear") placed = [];
+      else if (a.type === "erase") placed = placed.filter((p) => p.el.key !== a.key);
+      else if (a.type === "move") {
+        const p = placed.find((q) => q.el.key === a.key);
+        if (p) [p.dx, p.dy] = a.to;
+      }
+    }
+  });
+
+  // Off the board.
+  for (const p of placed) {
+    const b = shift(p.el.box, p.dx, p.dy);
+    const out = Math.max(-b.x, -b.y, b.x + b.w - BOARD_W, b.y + b.h - BOARD_H);
+    if (out > BOUNDS_SLACK) issues.push({ kind: "bounds", severity: "error", detail: `${p.el.kind} runs ${Math.round(out)} units off the board`, line: p.line });
+  }
+
+  // Text on top of other text (labels colliding are the most common legibility failure).
+  const texts = placed.flatMap((p) => textBoxes(p).map((t) => ({ ...t, p })));
+  for (let i = 0; i < texts.length; i++) {
+    for (let j = i + 1; j < texts.length; j++) {
+      const a = texts[i]!;
+      const b = texts[j]!;
+      if (a.p === b.p) continue;
+      const overlap = intersection(a.box, b.box);
+      if (overlap > OVERLAP_FRACTION * Math.min(area(a.box), area(b.box))) {
+        issues.push({ kind: "overlap", severity: "error", detail: `text of ${a.p.el.kind} (line ${a.p.line}) overlaps text of ${b.p.el.kind}`, line: b.p.line });
+      }
+    }
+  }
+
+  if (placed.length > MAX_ELEMENTS_ERROR) issues.push({ kind: "crowded", severity: "error", detail: `${placed.length} elements on one board` });
+  else if (placed.length > MAX_ELEMENTS_WARN) issues.push({ kind: "crowded", severity: "warn", detail: `${placed.length} elements on one board` });
+
+  const small = texts.filter((t) => t.size <= SMALL_TEXT).length;
+  if (texts.length >= 3 && small / texts.length > 0.5) issues.push({ kind: "tiny-text", severity: "warn", detail: `${small} of ${texts.length} texts are small` });
+
+  let contentBox: Box | null = null;
+  let coverage = 0;
+  if (placed.length) {
+    const boxes = placed.map((p) => shift(p.el.box, p.dx, p.dy));
+    const x0 = Math.min(...boxes.map((b) => b.x));
+    const y0 = Math.min(...boxes.map((b) => b.y));
+    const x1 = Math.max(...boxes.map((b) => b.x + b.w));
+    const y1 = Math.max(...boxes.map((b) => b.y + b.h));
+    contentBox = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    coverage = Math.min(1, area(contentBox) / (BOARD_W * BOARD_H));
+    if (coverage < 0.2) issues.push({ kind: "sparse", severity: "warn", detail: `drawing uses ${Math.round(coverage * 100)}% of the board` });
+  }
+
+  return { elements: placed.length, texts: texts.length, coverage, contentBox, issues };
+}

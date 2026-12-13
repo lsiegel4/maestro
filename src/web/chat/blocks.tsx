@@ -3,6 +3,7 @@
 
 import { memo, useCallback, useMemo } from "react";
 import type { BlockSegment } from "../../shared/blocks";
+import { parseRememberCards } from "../../shared/review";
 import { ExerciseBlock } from "../blocks/ExerciseBlock";
 import { QuizBlock } from "../blocks/QuizBlock";
 import type { BlockResult } from "../blocks/types";
@@ -58,6 +59,19 @@ export const Choices = memo(function Choices({ body, disabled }: { body: string;
         </button>
       ))}
     </div>
+  );
+});
+
+// ---------------------------------------------------------------- review cards note
+
+/** A quiet line under a reply: what was filed for spaced review. */
+export const RememberNote = memo(function RememberNote({ body }: { body: string }) {
+  const cards = useMemo(() => parseRememberCards(body), [body]);
+  if (cards.length === 0) return null;
+  return (
+    <p className="chip-line remember-note">
+      Saved for review: {cards.length === 1 ? `“${cards[0]!.front}”` : `${cards.length} cards`}
+    </p>
   );
 });
 

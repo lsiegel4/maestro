@@ -59,9 +59,12 @@ describe("parseClientMsg", () => {
     const r = parseClientMsg(JSON.stringify({ t: "message.send", sessionId: "s", text: "hi", meta: { kind: "sketch", image: "data:image/png;base64,iVBORw0KGgo=", extra: 1 } }));
     expect(r).toEqual({ ok: true, msg: { t: "message.send", sessionId: "s", text: "hi", meta: { kind: "sketch", image: "data:image/png;base64,iVBORw0KGgo=" } } });
     expect(parseClientMsg('{"t":"hello"}')).toEqual({ ok: true, msg: { t: "hello" } });
+    // Tool picks come back in list order without repeats.
+    expect(parseClientMsg('{"t":"prefs.set","more":["quiz","board","quiz"]}')).toEqual({ ok: true, msg: { t: "prefs.set", more: ["board", "quiz"] } });
+    expect(parseClientMsg('{"t":"prefs.set","more":[]}')).toEqual({ ok: true, msg: { t: "prefs.set", more: [] } });
   });
   it("rejects bad input", () => {
-    for (const raw of ["nope", "[]", '{"t":"x"}', '{"t":"session.create","model":"gpt"}', '{"t":"session.update","sessionId":"s","effort":"max"}', '{"t":"message.send","sessionId":"s","text":"  "}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"image":"data:image/svg+xml;base64,AAAA"}}', '{"t":"session.open"}']) {
+    for (const raw of ["nope", "[]", '{"t":"x"}', '{"t":"session.create","model":"gpt"}', '{"t":"session.update","sessionId":"s","effort":"max"}', '{"t":"message.send","sessionId":"s","text":"  "}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"image":"data:image/svg+xml;base64,AAAA"}}', '{"t":"session.open"}', '{"t":"prefs.set","more":["essay"]}', '{"t":"prefs.set","more":"board"}', '{"t":"prefs.set"}']) {
       expect(parseClientMsg(raw).ok).toBe(false);
     }
   });

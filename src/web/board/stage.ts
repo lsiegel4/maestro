@@ -40,6 +40,8 @@ export class Stage {
   private paused = false;
   private uid = 0;
   private readonly canAnimate: boolean;
+  /** Told about everything drawn so the view can follow it (see camera.ts). */
+  private camera?: { include(box: Box, instant: boolean): void; reset(instant: boolean): void };
 
   constructor(
     host: HTMLElement,
@@ -79,6 +81,10 @@ export class Stage {
     this.svg.remove();
   }
 
+  setCamera(camera: Stage["camera"]) {
+    this.camera = camera;
+  }
+
   setLabel(label: string) {
     this.svg.setAttribute("aria-label", label);
   }
@@ -101,6 +107,7 @@ export class Stage {
     for (const t of this.timers) clearTimeout(t);
     this.timers.clear();
     this.entries.clear();
+    this.camera?.reset(true);
     this.layer.replaceChildren();
     this.rings.replaceChildren();
     this.temp.replaceChildren();
@@ -150,6 +157,7 @@ export class Stage {
         return this.move(a.key, a.to, animate ? dur : 0);
       case "clear":
         for (const key of [...this.entries.keys()]) this.erase(key, animate ? dur : 0);
+        this.camera?.reset(!animate);
         return;
       default:
         return;
@@ -170,6 +178,7 @@ export class Stage {
     this.entries.get(el.key)?.outer.remove();
     this.entries.set(el.key, entry);
     this.layer.append(outer);
+    this.camera?.include(el.box, dur <= 0);
     if (dur > 0) this.drawOn(entry, dur);
   }
 
@@ -189,6 +198,7 @@ export class Stage {
     if (!e) return;
     const from = e.offset;
     e.offset = to;
+    this.camera?.include({ x: e.el.box.x + to[0], y: e.el.box.y + to[1], w: e.el.box.w, h: e.el.box.h }, dur <= 0);
     const tf = (o: Pt) => `translate(${o[0]}px, ${o[1]}px)`;
     e.outer.style.transform = tf(to);
     if (dur > 0) this.track(e.outer.animate([{ transform: tf(from) }, { transform: tf(to) }], { duration: dur, easing: "cubic-bezier(.45,.05,.25,1)" }));

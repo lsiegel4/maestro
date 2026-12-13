@@ -84,9 +84,19 @@ export class InkSurface {
   }
 
   private toLocal(e: PointerEvent): number[] {
-    const r = this.rect ?? this.svg.getBoundingClientRect();
-    const x = ((e.clientX - r.left) / r.width) * 1000;
-    const y = ((e.clientY - r.top) / r.height) * 600;
+    // Board coordinates under the pointer, whatever part of the board the camera shows.
+    const m = this.svg.getScreenCTM();
+    let x: number;
+    let y: number;
+    if (m) {
+      const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(m.inverse());
+      x = p.x;
+      y = p.y;
+    } else {
+      const r = this.rect ?? this.svg.getBoundingClientRect();
+      x = ((e.clientX - r.left) / r.width) * 1000;
+      y = ((e.clientY - r.top) / r.height) * 600;
+    }
     return [x, y, e.pointerType === "pen" ? Math.max(0.05, e.pressure || 0.5) : 0.5];
   }
 

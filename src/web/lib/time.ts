@@ -20,3 +20,15 @@ export function relativeTime(ts: number, now: number = Date.now()): string {
   const sameYear = then.getFullYear() === today.getFullYear();
   return then.toLocaleDateString("en-US", sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 }
+
+/** Short future times for the review queue: "later today", "tomorrow", "in 3 days". */
+export function untilTime(ts: number, now: number = Date.now()): string {
+  const startOf = (t: number) => {
+    const d = new Date(t);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+  const days = Math.round((startOf(ts) - startOf(now)) / DAY);
+  if (days <= 0) return "later today";
+  if (days === 1) return "tomorrow";
+  return `in ${days} days`;
+}

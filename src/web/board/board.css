@@ -9,6 +9,34 @@
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.18);
 }
 
+/* Fill mode: the board takes the parent's full height; the camera fits the drawing to it. */
+.mb-root[data-fill] {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+.mb-root[data-fill] .mb-board {
+  flex: 1 1 auto;
+  min-height: 0;
+  aspect-ratio: auto;
+}
+
+/* The title stays put in the corner while the camera moves. */
+.mb-title-tag {
+  position: absolute;
+  top: 12px;
+  left: 16px;
+  max-width: calc(100% - 32px);
+  font-family: var(--font-hand, "Shantell Sans Variable", cursive);
+  font-size: 15px;
+  color: var(--chalk-dim, #8e9c95);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  z-index: 1;
+}
+
 .mb-board {
   position: relative;
   width: 100%;
@@ -110,7 +138,7 @@
   gap: var(--s-2, 8px);
 }
 
-.mb-btn {
+.mb-board-btn {
   flex: none;
   display: grid;
   place-items: center;
@@ -124,17 +152,17 @@
   cursor: pointer;
   transition: background-color var(--t-fast, 120ms);
 }
-.mb-btn:hover:not(:disabled) {
+.mb-board-btn:hover:not(:disabled) {
   background: rgba(236, 234, 226, 0.08);
 }
-.mb-btn:active:not(:disabled) {
+.mb-board-btn:active:not(:disabled) {
   background: rgba(236, 234, 226, 0.14);
 }
-.mb-btn:disabled {
+.mb-board-btn:disabled {
   opacity: 0.35;
   cursor: default;
 }
-.mb-btn:focus-visible,
+.mb-board-btn:focus-visible,
 .mb-step:focus-visible {
   outline: 2px solid var(--chalk, #eceae2);
   outline-offset: 1px;

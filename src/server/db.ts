@@ -1,6 +1,7 @@
 // Local persistence with Node's built-in SQLite (WAL mode). One file at ~/.maestro/maestro.db.
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import type { ReviewCard } from "../shared/review.js";
 import type { ChatMessage, Effort, MessageMeta, MessageStatus, ModelId, ProviderId, SessionSummary } from "../shared/protocol.js";
 
 // node:sqlite prints an ExperimentalWarning when it loads. Hide that one warning only, then
@@ -68,6 +69,18 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, created_at);
+CREATE TABLE IF NOT EXISTS cards (
+  id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+  topic TEXT NOT NULL,
+  front TEXT NOT NULL,
+  back TEXT NOT NULL,
+  state TEXT NOT NULL,
+  due INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  UNIQUE (session_id, front)
+);
+CREATE INDEX IF NOT EXISTS cards_by_due ON cards(due);
 `;
 
 function toSession(r: RawSession): SessionRow {
@@ -148,6 +161,7 @@ export class Store {
   }
 
   deleteSession(id: string): void {
+    this.db.prepare("DELETE FROM cards WHERE session_id = ?").run(id);
     this.db.prepare("DELETE FROM messages WHERE session_id = ?").run(id);
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
   }
@@ -165,6 +179,42 @@ export class Store {
 
   deleteMessage(id: string): void {
     this.db.prepare("DELETE FROM messages WHERE id = ?").run(id);
+  }
+
+  // ---- review cards ----
+
+  /** Adds a card unless this chat already has one with the same question. Returns true if added. */
+  addCard(c: ReviewCard & { sessionId: string; state: string; due: number; createdAt: number }): boolean {
+    const r = this.db
+      .prepare(
+        `INSERT INTO cards (id, session_id, topic, front, back, state, due, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT(session_id, front) DO NOTHING`,
+      )
+      .run(c.id, c.sessionId, c.topic, c.front, c.back, c.state, c.due, c.createdAt);
+    return Number(r.changes) > 0;
+  }
+
+  /** Cards due by `now`, most overdue first. */
+  dueCards(now: number, limit: number): ReviewCard[] {
+    return this.db
+      .prepare("SELECT id, topic, front, back FROM cards WHERE due <= ? ORDER BY due LIMIT ?")
+      .all(now, limit) as unknown as ReviewCard[];
+  }
+
+  cardState(id: string): string | undefined {
+    const r = this.db.prepare("SELECT state FROM cards WHERE id = ?").get(id) as { state: string } | undefined;
+    return r?.state;
+  }
+
+  updateCard(id: string, state: string, due: number): void {
+    this.db.prepare("UPDATE cards SET state = ?, due = ? WHERE id = ?").run(state, due, id);
+  }
+
+  reviewCounts(now: number): { due: number; total: number; nextDue: number | null } {
+    const r = this.db
+      .prepare("SELECT COUNT(*) AS total, SUM(due <= ?) AS due, MIN(CASE WHEN due > ? THEN due END) AS next FROM cards")
+      .get(now, now) as { total: number; due: number | null; next: number | null };
+    return { due: Number(r.due ?? 0), total: Number(r.total), nextDue: r.next == null ? null : Number(r.next) };
   }
 
   listMessages(sessionId: string): ChatMessage[] {
