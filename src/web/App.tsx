@@ -1,6 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useState } from "react";
 import { composerBridge, isEditable } from "./chat/composer-bridge";
-import { BoardPanel } from "./chat/BoardPanel";
 import { ChatsRail } from "./chat/ChatsRail";
 import { Composer } from "./chat/Composer";
 import { Header } from "./chat/Header";
@@ -8,12 +7,26 @@ import { MID_QUERY, NARROW_QUERY, useMediaQuery } from "./chat/hooks";
 import { Connecting, Onboarding } from "./chat/Onboarding";
 import { StartScreen } from "./chat/StartScreen";
 import { describeReply, Transcript } from "./chat/Transcript";
+import { loadMath } from "./lib/math";
 import { load, save } from "./lib/storage";
 import { interrupt } from "./store/actions";
 import { segmentsOf, selectBusy, selectHasBoard } from "./store/derive";
 import { useStore } from "./store/store";
 
 const RAIL_KEY = "maestro.rail";
+
+// The board and KaTeX are over half the app's code: load them on demand, and early once idle.
+const loadBoardPanel = () => import("./chat/BoardPanel");
+const BoardPanel = lazy(() => loadBoardPanel().then((m) => ({ default: m.BoardPanel })));
+
+function preloadWhenIdle() {
+  const preload = () => {
+    loadBoardPanel().catch(() => undefined);
+    loadMath().catch(() => undefined);
+  };
+  if ("requestIdleCallback" in window) requestIdleCallback(preload, { timeout: 3000 });
+  else setTimeout(preload, 1500);
+}
 
 export function App() {
   const providers = useStore((s) => s.providers);
@@ -59,6 +72,7 @@ function Shell() {
     }
   };
   const closeNarrowRail = useCallback(() => setNarrowRail(false), []);
+  useEffect(preloadWhenIdle, []);
 
   // "/" focuses the composer when not typing elsewhere; Esc stops a reply.
   useEffect(() => {
@@ -91,7 +105,11 @@ function Shell() {
           ) : (
             <StartScreen />
           )}
-          {inSession && hasBoard && <BoardPanel narrow={narrow} />}
+          {inSession && hasBoard && (
+            <Suspense fallback={null}>
+              <BoardPanel narrow={narrow} />
+            </Suspense>
+          )}
         </div>
       </div>
       <Announcer />

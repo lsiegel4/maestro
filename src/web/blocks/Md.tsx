@@ -2,19 +2,14 @@
 // line breaks, blank-line paragraphs and ``` fenced code. Builds React nodes (no raw HTML
 // from the tutor reaches the DOM; KaTeX output is generated and escaped by KaTeX).
 import { Fragment, type ReactNode } from "react";
-import katex from "katex";
 import "katex/dist/katex.min.css";
+import { renderMath, useMathReady } from "../lib/math";
 
-const mathCache = new Map<string, string>();
-
-function mathHtml(tex: string, display: boolean): string {
-  const key = (display ? "D" : "I") + tex;
-  let html = mathCache.get(key);
-  if (html === undefined) {
-    html = katex.renderToString(tex, { throwOnError: false, displayMode: display });
-    mathCache.set(key, html);
-  }
-  return html;
+function MathSpan({ tex, display }: { tex: string; display: boolean }) {
+  const html = useMathReady() ? renderMath(tex, display) : null;
+  const className = display ? "mb-math-display" : "mb-math";
+  if (html === null) return <span className={className}>{tex}</span>;
+  return <span className={className} dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 // Code, display math, inline math (no space just inside, no digit right after), bold, italic.
@@ -37,7 +32,7 @@ export function inline(text: string, keyBase = "i"): ReactNode[] {
     if (m[1] !== undefined) out.push(<code key={key} className="mb-code-inline">{m[1]}</code>);
     else if (m[2] !== undefined || m[3] !== undefined) {
       const display = m[2] !== undefined;
-      out.push(<span key={key} className={display ? "mb-math-display" : "mb-math"} dangerouslySetInnerHTML={{ __html: mathHtml((m[2] ?? m[3])!, display) }} />);
+      out.push(<MathSpan key={key} tex={(m[2] ?? m[3])!} display={display} />);
     } else if (m[4] !== undefined) out.push(<strong key={key}>{inline(m[4], key)}</strong>);
     else if (m[5] !== undefined) out.push(<em key={key}>{inline(m[5], key)}</em>);
   }
