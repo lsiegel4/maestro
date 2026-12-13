@@ -1,0 +1,107 @@
+// WebSocket protocol between the local Maestro server and the browser UI.
+// One socket per browser tab at ws://127.0.0.1:<port>/ws, JSON text frames.
+
+export type ProviderId = "claude-code";
+export type ModelId = "haiku" | "sonnet" | "opus";
+export type Effort = "off" | "low" | "medium" | "high";
+
+export interface ModelOption {
+  id: ModelId;
+  label: string;
+  /** One short line shown in the picker, e.g. "Fastest replies". */
+  note: string;
+}
+
+export interface ProviderStatus {
+  id: ProviderId;
+  label: string;
+  installed: boolean;
+  loggedIn: boolean;
+  version?: string;
+  /** e.g. "pro", "max". Absent when unknown. */
+  plan?: string;
+  /** Human-readable next step when not usable, e.g. how to install or log in. */
+  problem?: string;
+  models: ModelOption[];
+}
+
+export interface SessionSummary {
+  id: string;
+  title: string;
+  provider: ProviderId;
+  model: ModelId;
+  effort: Effort;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type MessageKind = "quiz-result" | "exercise-result" | "choice" | "sketch";
+
+export interface MessageMeta {
+  kind?: MessageKind;
+  /** What the student sees in the transcript instead of the raw text sent to the tutor. */
+  display?: string;
+  /** PNG data URL (student sketch on the board). */
+  image?: string;
+  /** For quiz/exercise results: "<tutorMessageId>:<blockIndex>" of the block answered. */
+  ref?: string;
+}
+
+export type MessageStatus = "streaming" | "done" | "error" | "interrupted";
+
+export interface ChatMessage {
+  id: string;
+  sessionId: string;
+  role: "user" | "tutor";
+  /** Raw text. For tutor messages this includes teaching blocks (docs/teaching-blocks.md). */
+  text: string;
+  meta?: MessageMeta;
+  status: MessageStatus;
+  error?: string;
+  createdAt: number;
+}
+
+export interface TurnTiming {
+  /** ms from send to first visible token. */
+  ttftMs?: number;
+  totalMs?: number;
+}
+
+// ---- client -> server ----
+export type ClientMsg =
+  | { t: "hello" }
+  | { t: "providers.refresh" }
+  | { t: "session.create"; model?: ModelId; effort?: Effort; firstMessage?: string }
+  | { t: "session.open"; sessionId: string }
+  | { t: "session.update"; sessionId: string; model?: ModelId; effort?: Effort; title?: string }
+  | { t: "session.delete"; sessionId: string }
+  | { t: "message.send"; sessionId: string; text: string; meta?: MessageMeta }
+  | { t: "turn.interrupt"; sessionId: string };
+
+// ---- server -> client ----
+export type ServerMsg =
+  | { t: "providers"; providers: ProviderStatus[] }
+  | { t: "sessions"; sessions: SessionSummary[] }
+  | { t: "session.created"; session: SessionSummary }
+  | { t: "session.state"; session: SessionSummary; messages: ChatMessage[] }
+  | { t: "session.status"; sessionId: string; warm: boolean; busy: boolean }
+  | { t: "message.added"; message: ChatMessage }
+  | { t: "tutor.delta"; sessionId: string; messageId: string; text: string }
+  | { t: "tutor.done"; sessionId: string; messageId: string; status: MessageStatus; error?: string; timing?: TurnTiming }
+  | { t: "error"; message: string; sessionId?: string };
+
+export const DEFAULT_MODEL: ModelId = "sonnet";
+export const DEFAULT_EFFORT: Effort = "off";
+
+export const MODEL_OPTIONS: ModelOption[] = [
+  { id: "haiku", label: "Haiku", note: "Fastest. Good for drills and vocab." },
+  { id: "sonnet", label: "Sonnet", note: "Recommended. Fast with strong reasoning." },
+  { id: "opus", label: "Opus", note: "Slower. For hard proofs and tricky code." },
+];
+
+export const EFFORT_OPTIONS: { id: Effort; label: string; note: string }[] = [
+  { id: "off", label: "Instant", note: "Replies start in about half a second." },
+  { id: "low", label: "Light", note: "A little thinking before hard questions." },
+  { id: "medium", label: "Careful", note: "Thinks first. Better for multi-step math." },
+  { id: "high", label: "Deep", note: "Slowest. Hard proofs, debugging." },
+];

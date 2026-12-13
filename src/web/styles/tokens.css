@@ -1,0 +1,109 @@
+/* Maestro design tokens.
+   Direction: the chalkboard is the one bold element. Everything around it is quiet
+   paper and ink so the student's attention goes to the idea being drawn.
+   - Paper: cool, slightly sage off-white (not warm cream).
+   - Ink: the board's green, darkened, so text and board read as one family.
+   - Chalk colors are used ONLY on the board, never as UI decoration.
+   Type: Atkinson Hyperlegible Next (built for legibility, fits a learning tool) for
+   all UI and reading; Shantell Sans (legible handwriting) only for board writing. */
+
+@import "@fontsource-variable/atkinson-hyperlegible-next/wght.css";
+@import "@fontsource-variable/shantell-sans/wght.css";
+
+:root {
+  /* paper & ink */
+  --paper: #eef0ec;
+  --paper-2: #e4e8e2; /* student turns, hover fills */
+  --paper-3: #d8ddd6; /* pressed, selected */
+  --ink: #1e2a26;
+  --ink-2: #4f5d57; /* secondary text */
+  --ink-3: #7c8983; /* placeholder, disabled */
+  --rule: #d2d8d0; /* hairlines */
+
+  /* the board */
+  --slate: #23362e;
+  --slate-2: #2c4339; /* board controls */
+  --chalk: #eceae2;
+  --chalk-yellow: #f3d46a;
+  --chalk-pink: #f1a1b0;
+  --chalk-blue: #93c9ee;
+  --chalk-green: #a7dda0;
+  --chalk-orange: #f4b37a;
+  --chalk-dim: #8e9c95;
+
+  /* feedback (UI, not board) */
+  --right: #2e7d5b;
+  --right-bg: #dcebe2;
+  --wrong: #a8473c;
+  --wrong-bg: #f1dfdb;
+  --focus: #2f6b55;
+
+  /* type */
+  --font-ui: "Atkinson Hyperlegible Next Variable", system-ui, sans-serif;
+  --font-hand: "Shantell Sans Variable", "Comic Sans MS", cursive;
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --text-xs: 0.8125rem; /* 13 */
+  --text-sm: 0.9375rem; /* 15 */
+  --text-md: 1.0625rem; /* 17, body */
+  --text-lg: 1.3125rem; /* 21 */
+  --text-xl: 1.6875rem; /* 27 */
+  --leading: 1.55;
+  --measure: 62ch;
+
+  /* shape & space */
+  --r-sm: 6px;
+  --r-md: 10px;
+  --r-lg: 14px;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  --s-6: 32px;
+  --s-7: 48px;
+
+  /* motion */
+  --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --t-fast: 120ms;
+  --t-med: 220ms;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  line-height: var(--leading);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-fast: 0ms;
+    --t-med: 0ms;
+  }
+}
