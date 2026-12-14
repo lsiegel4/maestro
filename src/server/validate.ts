@@ -4,8 +4,10 @@ import { EFFORT_OPTIONS, MODEL_OPTIONS, type ClientMsg, type Effort, type Messag
 
 const MODELS = new Set<string>(MODEL_OPTIONS.map((m) => m.id));
 const EFFORTS = new Set<string>(EFFORT_OPTIONS.map((e) => e.id));
-const KINDS = new Set<string>(["quiz-result", "exercise-result", "choice", "sketch"] satisfies MessageKind[]);
+const KINDS = new Set<string>(["quiz-result", "exercise-result", "worked-result", "teachback-result", "choice", "sketch"] satisfies MessageKind[]);
 const MAX_TEXT = 50_000;
+const MAX_NOTES = 8;
+const MAX_NOTE = 1000;
 const MAX_IMAGE = 8 * 1024 * 1024;
 export const PNG_DATA_URL = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/;
 
@@ -37,6 +39,10 @@ function parseMeta(v: unknown): MessageMeta | undefined | false {
   if (v.ref !== undefined) {
     if (!str(v.ref, 200)) return false;
     meta.ref = v.ref;
+  }
+  if (v.notes !== undefined) {
+    if (!Array.isArray(v.notes) || v.notes.length > MAX_NOTES || !v.notes.every((n) => str(n, MAX_NOTE))) return false;
+    if (v.notes.length) meta.notes = v.notes as string[];
   }
   return Object.keys(meta).length ? meta : undefined;
 }

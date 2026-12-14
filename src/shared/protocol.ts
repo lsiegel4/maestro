@@ -44,7 +44,7 @@ export interface SessionSummary {
   updatedAt: number;
 }
 
-export type MessageKind = "quiz-result" | "exercise-result" | "choice" | "sketch";
+export type MessageKind = "quiz-result" | "exercise-result" | "worked-result" | "teachback-result" | "choice" | "sketch";
 
 export interface MessageMeta {
   kind?: MessageKind;
@@ -52,8 +52,11 @@ export interface MessageMeta {
   display?: string;
   /** PNG data URL (student sketch on the board). */
   image?: string;
-  /** For quiz/exercise results: "<tutorMessageId>:<blockIndex>" of the block answered. */
+  /** For block results: "<tutorMessageId>:<blockIndex>" of the block answered. */
   ref?: string;
+  /** Interface notes for the tutor only (a prediction, what the student set on the board).
+   *  Sent along with the text, never shown in the transcript. */
+  notes?: string[];
 }
 
 export type MessageStatus = "streaming" | "done" | "error" | "interrupted";

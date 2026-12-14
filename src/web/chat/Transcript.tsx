@@ -90,6 +90,8 @@ function SegmentBlock({ seg, m, isLast }: { seg: BlockSegment; m: ChatMessage; i
       return <BoardChip boardKey={`${m.id}:${seg.index}`} />;
     case "quiz":
     case "exercise":
+    case "worked":
+    case "teachback":
       return <InteractiveBlock kind={seg.tag} messageId={m.id} seg={seg} />;
     case "choices":
       return isLast && seg.closed ? <Choices body={seg.body} disabled={m.status === "streaming"} /> : null;
@@ -187,7 +189,9 @@ export function describeReply(segs: Segment[]): string {
     if (s.kind === "text") parts.push(s.text.replace(/[*_`$#]/g, "").trim());
     else if (s.tag === "quiz") parts.push("There is a quick quiz.");
     else if (s.tag === "exercise") parts.push("There is an exercise.");
-    else if (s.tag === "board" || s.tag === "explainer") parts.push("The board was updated.");
+    else if (s.tag === "worked") parts.push("There is a worked example to step through.");
+    else if (s.tag === "teachback") parts.push("You're asked to explain it to a classmate.");
+    else if (s.tag === "board" || s.tag === "explainer") parts.push(s.attrs.predict ? "Make a prediction to see the board." : "The board was updated.");
     else if (s.tag === "choices") {
       const opts = s.body.split("\n").map((x) => x.trim()).filter(Boolean);
       if (opts.length) parts.push(`Quick replies: ${opts.join(", ")}.`);

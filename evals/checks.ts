@@ -2,10 +2,11 @@
 
 import { parseSegments, type BlockSegment } from "../src/shared/blocks";
 import { lintBoard, type LintIssue } from "../src/web/board/lint";
-import { parseExercise, parseQuiz } from "../src/web/blocks/parse";
+import { parseExercise, parseQuiz, parseWorked } from "../src/web/blocks/parse";
+import { parseTeachBack } from "../src/web/blocks/teachback";
 import { parseRememberCards } from "../src/shared/review";
 
-const TOOL_TAGS = new Set(["board", "explainer", "quiz", "exercise", "choices"]);
+const TOOL_TAGS = new Set(["board", "explainer", "quiz", "exercise", "worked", "teachback", "choices"]);
 const VISUAL_TAGS = new Set(["board", "explainer"]);
 const FILLER = /^(great|good|excellent|nice|awesome|perfect|love (this|that)|what a|happy to|glad|sure|absolutely|of course|let'?s dive|let'?s get started|alright|okay so)\b/i;
 
@@ -68,6 +69,10 @@ function checkBlock(b: BlockSegment): string | null {
     }
     case "remember":
       return parseRememberCards(b.body).length ? null : "remember: no Q/A pairs";
+    case "worked":
+      return parseWorked(b.body, b.attrs) ? null : "worked: JSON unreadable";
+    case "teachback":
+      return parseTeachBack(b.body, b.attrs) ? null : "teachback: no prompt";
     default:
       return null;
   }
@@ -79,7 +84,7 @@ export function analyzeTurn(text: string): TurnAnalysis {
   const p = prose(text);
   const sentences = p.split(/(?<=[.!?])\s+/).filter((s) => /\w/.test(s));
   const last = segs.at(-1);
-  const lastIsInteractive = last?.kind === "block" && ["choices", "quiz", "exercise"].includes(last.tag);
+  const lastIsInteractive = last?.kind === "block" && ["choices", "quiz", "exercise", "worked", "teachback"].includes(last.tag);
   const firstLine = p.split("\n")[0]?.trim() ?? "";
   const boards: BoardCheck[] = blocks
     .filter((b) => b.tag === "board" || b.tag === "explainer")
@@ -100,7 +105,7 @@ export function analyzeTurn(text: string): TurnAnalysis {
     proseWords: p.split(/\s+/).filter(Boolean).length,
     proseSentences: sentences.length,
     questions: (p.match(/\?/g) ?? []).length,
-    endsWithPrompt: /\?\s*$/.test(p) || PROMPT_ENDING.test(p) || lastIsInteractive || blocks.some((b) => ["choices", "quiz", "exercise"].includes(b.tag)),
+    endsWithPrompt: /\?\s*$/.test(p) || PROMPT_ENDING.test(p) || lastIsInteractive || blocks.some((b) => ["choices", "quiz", "exercise", "worked", "teachback"].includes(b.tag)),
     filler: FILLER.exec(firstLine)?.[0] ?? null,
     blockErrors: blocks.map(checkBlock).filter((e): e is string => !!e),
     boards,

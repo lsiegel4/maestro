@@ -115,6 +115,7 @@ export function createSession(firstMessage: string, settings?: Settings): boolea
     pending: { text: firstMessage },
     notice: null,
     boardPin: null,
+    notes: {},
   });
   return true;
 }
@@ -131,6 +132,7 @@ export function openSession(id: string): void {
     pending: null,
     notice: null,
     boardPin: null,
+    notes: {},
   });
   rememberSession(id);
   connection.send({ t: "session.open", sessionId: id });
@@ -146,6 +148,7 @@ export function newChat(): void {
     pending: null,
     notice: null,
     boardPin: null,
+    notes: {},
   });
   rememberSession(null);
 }
@@ -175,12 +178,32 @@ function sendNow(sessionId: string, text: string, meta?: MessageMeta): boolean {
 export function sendMessage(text: string, meta?: MessageMeta): boolean {
   const s = useStore.getState();
   if (!s.currentId || s.pending) return false;
+  // Notes the interface collected since the last message (a prediction, board settings) ride along.
+  const notes = Object.values(s.notes);
+  if (notes.length) meta = { ...meta, notes };
   if (lastMessage(s)?.status === "streaming") {
     queued = { sessionId: s.currentId, text, meta };
-    useStore.setState({ pending: { text, meta }, notice: null });
+    useStore.setState({ pending: { text, meta }, notice: null, notes: {} });
     return true;
   }
-  return sendNow(s.currentId, text, meta);
+  const ok = sendNow(s.currentId, text, meta);
+  if (ok && notes.length) useStore.setState({ notes: {} });
+  return ok;
+}
+
+/** Lock in the student's prediction for a board; the tutor hears it with their next message. */
+export function predict(boardKey: string, title: string, prediction: string): void {
+  const text = prediction.trim();
+  if (!text) return;
+  useStore.setState((s) => ({
+    predictions: { ...s.predictions, [boardKey]: text },
+    notes: { ...s.notes, [`predict:${boardKey}`]: `[prediction] Before seeing "${title}", the student predicted: ${text}` },
+  }));
+}
+
+/** What the student set on an interactive board (sliders, dragged points); replaces the last note for it. */
+export function noteBoardState(boardKey: string, title: string, summary: string): void {
+  useStore.setState((s) => ({ notes: { ...s.notes, [`board:${boardKey}`]: `[board] On "${title}", the student set: ${summary}` } }));
 }
 
 export function interrupt(): void {

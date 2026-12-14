@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseBoard, parseLine, tokenize } from "./parse";
+import { parseBoard, parseLine, sliderProblem, tokenize } from "./parse";
 
 describe("tokenize", () => {
   it("reads numbers, strings, key=value, flags and ids", () => {
@@ -80,5 +80,31 @@ text 760 120 "What balances what?" size=lg color=yellow`);
       expect(() => parseLine(bad)).not.toThrow();
       expect(parseLine(bad)).toBeNull();
     }
+  });
+});
+
+describe("interactive commands", () => {
+  it("parses sliders with defaults left to the scene", () => {
+    expect(parseLine(`slider a -2 3 value=1 step=0.1 label="a"`)).toEqual({ cmd: "slider", name: "a", label: "a", min: -2, max: 3, value: 1, step: 0.1, color: "white" });
+    expect(parseLine(`slider Amp 0 2pi color=yellow`)).toMatchObject({ name: "amp", label: "Amp", max: 2 * Math.PI, value: undefined, step: undefined, color: "yellow" });
+    expect(parseLine(`slider k 0 1 "spring constant"`)).toMatchObject({ name: "k", label: "spring constant" });
+  });
+
+  it("rejects bad sliders, and says why", () => {
+    for (const bad of ["slider a 3 1", "slider a 1", "slider 0 1", "slider x 0 1", "slider pi 0 1", "slider sin 0 1", "slider a-b 0 1"]) expect(parseLine(bad)).toBeNull();
+    expect(sliderProblem("slider a 3 1")).toBe("slider MIN must be less than MAX");
+    expect(sliderProblem("slider x 0 1")).toContain("already x");
+    expect(sliderProblem("slider a 0 1")).toBeNull();
+    expect(sliderProblem("text 1 2 \"hi\"")).toBeNull();
+  });
+
+  it("parses points with expression coordinates and drag options", () => {
+    expect(parseLine(`point 1 2 "A"`)).toMatchObject({ px: 1, py: 2, label: "A", drag: false });
+    expect(parseLine(`point "a" "a^2" label="Q"`)).toMatchObject({ px: "a", py: "a^2", label: "Q" });
+    expect(parseLine(`point "a" 0 "Q"`)).toMatchObject({ px: "a", py: 0, label: "Q" });
+    expect(parseLine(`point "pi" 1`)).toMatchObject({ px: Math.PI, py: 1 });
+    expect(parseLine(`point 1 1 #p drag snap=0.5`)).toMatchObject({ id: "p", drag: true, snap: 0.5 });
+    expect(parseLine(`point 1 1 #P on="x^2" color=pink`)).toMatchObject({ id: "P", drag: true, on: "x^2", color: "pink" });
+    expect(parseLine(`point "a"`)).toBeNull();
   });
 });

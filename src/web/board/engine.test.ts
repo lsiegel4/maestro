@@ -141,6 +141,16 @@ describe("explainer mode", () => {
     expect(stage.log.every((l) => l.dur === 0)).toBe(true);
   });
 
+  it("adds a slider only when its step plays", () => {
+    const stage = new FakeStage();
+    const e = new BoardEngine({ stage, mode: "explainer", measure: estimateWidth });
+    e.setSource(`step "one"\n${lines(1)}\nstep "two"\nslider a 0 1\n${lines(1, 3)}`, false);
+    e.goTo(0);
+    expect(stage.log.map((l) => l.type)).toEqual(["add"]);
+    e.goTo(1);
+    expect(stage.log.map((l) => l.type)).toEqual(["add", "slider", "add"]);
+  });
+
   it("merges commands written before the first step into step 1", () => {
     const stage = new FakeStage();
     const e = new BoardEngine({ stage, mode: "explainer", measure: estimateWidth });

@@ -54,10 +54,28 @@ export interface BoardEntry {
   /** Resolved source (`extend` boards include everything before them). */
   source: string;
   live: boolean;
+  /** Predict first: the drawing stays covered until the student commits to an answer. */
+  predict?: { question: string; options: string[] };
+}
+
+/** `predict="question"` with optional `options="A|B|C"` on a board or explainer. */
+export function parsePredict(attrs: Record<string, string | true>): BoardEntry["predict"] {
+  const question = typeof attrs.predict === "string" ? attrs.predict.trim() : "";
+  if (!question) return undefined;
+  const raw = typeof attrs.options === "string" ? attrs.options : "";
+  const options = [...new Set(raw.split("|").map((o) => o.trim()).filter(Boolean))].slice(0, 5);
+  return { question, options: options.length >= 2 ? options : [] };
 }
 
 const sameBoard = (a: BoardEntry, b: BoardEntry) =>
-  a.key === b.key && a.source === b.source && a.live === b.live && a.title === b.title && a.mode === b.mode && a.lineage === b.lineage;
+  a.key === b.key &&
+  a.source === b.source &&
+  a.live === b.live &&
+  a.title === b.title &&
+  a.mode === b.mode &&
+  a.lineage === b.lineage &&
+  a.predict?.question === b.predict?.question &&
+  a.predict?.options.join("|") === b.predict?.options.join("|");
 
 const EMPTY_BOARDS: BoardEntry[] = [];
 
@@ -90,6 +108,8 @@ export const selectBoards = memoOnMessages<BoardEntry[]>(
           source: ext ? (ext.source ? ext.source + "\n" + seg.body : seg.body) : seg.body,
           live: m.status === "streaming" && !seg.closed,
         };
+        const predict = parsePredict(seg.attrs);
+        if (predict) entry.predict = predict;
         const old = prev[out.length];
         last = old && sameBoard(old, entry) && old.number === entry.number ? old : entry;
         out.push(last);
@@ -173,12 +193,14 @@ export const selectSkillMap = memoOnMessages<SkillMap | null>(
 const EMPTY_RESULTS: Record<string, string> = {};
 
 /** ref ("<tutorMessageId>:<blockIndex>") -> display text of the student's submitted result. */
+const RESULT_KINDS = new Set<string>(["quiz-result", "exercise-result", "worked-result", "teachback-result"]);
+
 export const selectResults = memoOnMessages<Record<string, string>>(
   (s) => {
     let out: Record<string, string> | null = null;
     for (const id of s.messageIds) {
       const meta = s.messages[id]?.meta;
-      if (meta?.ref && (meta.kind === "quiz-result" || meta.kind === "exercise-result")) {
+      if (meta?.ref && meta.kind && RESULT_KINDS.has(meta.kind)) {
         (out ??= {})[meta.ref] = meta.display ?? "Submitted";
       }
     }
@@ -221,4 +243,11 @@ export function selectSettings(s: State): Settings {
   if (s.creating) return s.creating.settings;
   const cur = selectCurrentSession(s);
   return cur ? { model: cur.model, effort: cur.effort } : s.draft;
+}
+
+/** The board waits for a prediction: it asks for one, none is locked in yet, and the student
+ *  hasn't moved on (it belongs to the latest message of the chat). */
+export function selectPredictGate(s: State, entry: BoardEntry): boolean {
+  if (!entry.predict || s.predictions[entry.key] !== undefined) return false;
+  return s.messageIds[s.messageIds.length - 1] === entry.messageId;
 }

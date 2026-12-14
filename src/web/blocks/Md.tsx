@@ -5,7 +5,7 @@ import { Fragment, type ReactNode } from "react";
 import "katex/dist/katex.min.css";
 import { renderMath, useMathReady } from "../lib/math";
 
-function MathSpan({ tex, display }: { tex: string; display: boolean }) {
+export function MathSpan({ tex, display }: { tex: string; display: boolean }) {
   const html = useMathReady() ? renderMath(tex, display) : null;
   const className = display ? "mb-math-display" : "mb-math";
   if (html === null) return <span className={className}>{tex}</span>;

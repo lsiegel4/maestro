@@ -1,8 +1,8 @@
-// The compact messages sent back to the tutor ("[quiz result]", "[exercise result]") and
+// The compact messages sent back to the tutor ("[quiz result]", "[exercise result]", "[worked result]") and
 // the short summaries shown in the student's transcript. Every token here costs the tutor
 // latency, so keep them terse but unambiguous. Pure, unit tested.
 import type { BlockResult } from "./types";
-import type { Exercise, QuizQuestion } from "./parse";
+import type { Exercise, QuizQuestion, Worked } from "./parse";
 import type { RunSummary } from "./runners";
 import { formatShort } from "./values";
 
@@ -164,4 +164,49 @@ export function formatExerciseResult(ex: Exercise, sub: ExerciseSubmission): Blo
   const fence = ex.lang === "python" ? "python" : "js";
   lines.push("code:", "```" + fence, body.replace(/\s+$/, ""), "```");
   return { text: lines.join("\n"), display };
+}
+
+// ---------------------------------------------------------------------------------
+// Worked example
+
+export interface WorkedRecord {
+  /** Results typed for a faded result step, in order (all wrong unless outcome is "right"). */
+  tries: string[];
+  /** null while the step is open, and for fully worked steps. */
+  outcome: "right" | "revealed" | "written" | null;
+  /** The student's words for a faded move. */
+  words?: string;
+}
+
+const tryText = (n: number) => (n === 1 ? "on the first try" : n === 2 ? "on the second try" : `on try ${n}`);
+
+/** Faded steps, and how many of them the student did without having the step shown. */
+export function tallyWorked(w: Worked, records: WorkedRecord[]): { faded: number; own: number } {
+  const faded = w.steps.filter((s) => s.fade).length;
+  const own = records.filter((r) => r.outcome === "right" || r.outcome === "written").length;
+  return { faded, own };
+}
+
+export function workedDisplay(t: { faded: number; own: number }): string {
+  return `Worked example: ${t.own} of ${plural(t.faded, "step")} on my own`;
+}
+
+export function formatWorkedResult(w: Worked, records: WorkedRecord[]): BlockResult {
+  const tally = tallyWorked(w, records);
+  const lines = [`[worked result] ${q(w.title)}: ${tally.own} of ${tally.faded} faded steps done by the student`];
+  if (w.problem) lines.push(`problem: ${q(truncate(w.problem, 160))}`);
+  w.steps.forEach((step, i) => {
+    if (!step.fade) return;
+    const r = records[i];
+    const label = `${i + 1}. ${step.fade === "move" ? "move to" : "result"} ${q(truncate(step.math, 60))}:`;
+    if (!r?.outcome) lines.push(`${label} not reached`);
+    else if (r.outcome === "written") lines.push(`${label} student wrote ${q((r.words ?? "").trim())}`);
+    else {
+      const tries = r.tries.map((t) => q(t.trim()));
+      const wrong = r.outcome === "right" ? tries.slice(0, -1) : tries;
+      const before = wrong.length ? `${wrong.join(", ")} wrong, then ` : "";
+      lines.push(`${label} ${before}${r.outcome === "right" ? `${tries[tries.length - 1]} right ${tryText(tries.length)}` : "revealed"}`);
+    }
+  });
+  return { text: lines.join("\n"), display: workedDisplay(tally) };
 }

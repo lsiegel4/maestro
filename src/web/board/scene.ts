@@ -2,8 +2,8 @@
 // incremental: push() one command at a time as lines stream in. All geometry is computed
 // here once, so replaying a board (explainer jumps) never recomputes or re-randomizes.
 
-import type { Align, ChalkColor, Command, CommandName } from "./parse";
-import { compileExpr } from "./expr";
+import { VAR_NAME, type Align, type ChalkColor, type Command, type CommandName } from "./parse";
+import { compileExprIn, exprVars, stripLhs } from "./expr";
 import {
   type Box,
   type Pt,
@@ -29,6 +29,7 @@ import {
 } from "./geometry";
 import { FONT_SIZE, LINE_HEIGHT, type Measure, measureText } from "./measure";
 import { type Frame, samplePlot, toScreen } from "./plot";
+import { type DragSpec, type SliderSpec, type Values, defaultStep, dragSteps, formatCoord, formatValue, settleOn, snapSlider, splitInterp } from "./vars";
 
 export const BOARD_W = 1000;
 export const BOARD_H = 600;
@@ -88,17 +89,32 @@ export type Prim = StrokePrim | FillPrim | TextPrim | EqPrim;
 
 export type Shape = "box" | "circle";
 
-export interface SceneElement {
-  key: number;
-  id?: string;
-  kind: CommandName | "title";
+export interface Built {
   prims: Prim[];
   box: Box;
   shape: Shape;
 }
 
+/** An element that reads variables: redrawn in place (no animation) when one of `deps` changes. */
+export interface Live {
+  deps: string[];
+  /** Draws it for these values (a name missing from `values` keeps its starting value). */
+  build(values: Values): Built;
+}
+
+export interface SceneElement extends Built {
+  key: number;
+  id?: string;
+  kind: CommandName | "title";
+  live?: Live;
+  /** A draggable point; interact.ts gives it a handle. */
+  drag?: DragSpec;
+}
+
 export type Action =
   | { type: "add"; el: SceneElement }
+  /** A slider control appears (or a redeclared one changes). */
+  | { type: "slider"; slider: SliderSpec }
   | { type: "highlight"; key: number; color: ChalkColor }
   | { type: "erase"; key: number }
   /** `to` is the element's absolute offset after the move. */
@@ -113,14 +129,27 @@ interface Ref {
 }
 
 const clampN = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const NO_VALUES: Values = new Map();
+const frameBox = (f: Frame): Box => ({ x: f.x, y: f.y, w: f.w, h: f.h });
 
 export class SceneBuilder {
   private nextKey = 1;
   private byId = new Map<string, Ref>();
   private frame: Frame | null = null;
   private edgePairs = new Map<string, number>();
+  /** Declared variables in order, with starting values and display steps. */
+  private vars = new Map<string, { value: number; step?: number }>();
 
   constructor(private measure: Measure = measureText) {}
+
+  /** Variables declared so far (sliders, then `p.x`/`p.y` of draggable points). */
+  get varNames(): string[] {
+    return [...this.vars.keys()];
+  }
+
+  get hasFrame(): boolean {
+    return this.frame !== null;
+  }
 
   /** Converts one command into zero or more actions. Never throws. */
   push(cmd: Command, seedText = ""): Action[] {
@@ -153,7 +182,15 @@ export class SceneBuilder {
         this.byId.clear();
         this.frame = null;
         this.edgePairs.clear();
+        this.vars.clear();
         return [{ type: "clear" }];
+      case "slider": {
+        const step = cmd.step ?? defaultStep(cmd.min, cmd.max);
+        const spec: SliderSpec = { name: cmd.name, label: cmd.label, min: cmd.min, max: cmd.max, step, color: cmd.color, value: cmd.min };
+        spec.value = snapSlider(spec, cmd.value ?? cmd.min);
+        this.vars.set(cmd.name, { value: spec.value, step });
+        return [{ type: "slider", slider: spec }];
+      }
       case "step":
         return [{ type: "step", caption: cmd.caption }];
       case "wait":
@@ -161,8 +198,8 @@ export class SceneBuilder {
       default: {
         const key = this.nextKey++;
         const r = rng(hash(seedText || JSON.stringify(cmd)) ^ Math.imul(key, 0x9e3779b1));
-        const built = this.build(cmd, r);
-        if (!built || built.prims.length === 0) return [];
+        const built = this.build(cmd, r, key);
+        if (!built || (built.prims.length === 0 && !built.live)) return [];
         const el: SceneElement = { key, id: cmd.id, kind: cmd.cmd, ...built };
         if (cmd.id) this.byId.set(cmd.id, { el, offset: [0, 0] });
         return [{ type: "add", el }];
@@ -177,12 +214,55 @@ export class SceneBuilder {
     return { key: 0, kind: "title", prims: [t], box: t.box, shape: "box" };
   }
 
-  private build(cmd: Command, r: Rand): { prims: Prim[]; box: Box; shape: Shape } | null {
+  /** Compiles `src` over the declared variables (with the curve variable x first if `withX`). */
+  private compile(src: string, withX: boolean) {
+    const names = this.varNames;
+    const all = withX ? ["x", ...names] : names;
+    const fn = compileExprIn(src, all);
+    if (!fn) return null;
+    const deps = (exprVars(src, all) ?? []).filter((n) => n !== "x");
+    const init = names.map((n) => this.vars.get(n)!.value);
+    /** The expression for these values, as a function of x. */
+    const bind = (values: Values) => {
+      const env = withX ? [0] : [];
+      names.forEach((n, i) => env.push(values.get(n) ?? init[i]!));
+      return (x = 0) => {
+        if (withX) env[0] = x;
+        return fn(env);
+      };
+    };
+    return { deps, bind };
+  }
+
+  /** A text with `{expression}` parts that read variables; null when it has none. */
+  private interp(text: string): { deps: string[]; render(values: Values): string } | null {
+    if (!text.includes("{")) return null;
+    const parts = splitInterp(text).map((p) => {
+      if (typeof p === "string") return p;
+      const c = this.compile(p.src, false);
+      // Anything else in braces is literal text ("{1, 2, 3}").
+      if (!c || c.deps.length === 0) return `{${p.src}}`;
+      return { ...c, step: this.vars.get(p.src.trim().toLowerCase())?.step };
+    });
+    const exprs = parts.filter((p) => typeof p !== "string");
+    if (exprs.length === 0) return null;
+    return {
+      deps: [...new Set(exprs.flatMap((p) => p.deps))],
+      render: (values) => parts.map((p) => (typeof p === "string" ? p : formatValue(p.bind(values)(), p.step))).join(""),
+    };
+  }
+
+  private build(cmd: Command, r: Rand, key: number): (Built & { live?: Live; drag?: DragSpec }) | null {
     const m = this.measure;
     switch (cmd.cmd) {
       case "text": {
-        const t = textBlock(cmd.text.split("\n"), cmd.x, cmd.y, FONT_SIZE[cmd.size], cmd.align, cmd.color, m);
-        return { prims: [t], box: t.box, shape: "box" };
+        const make = (text: string): Built => {
+          const t = textBlock(text.split("\n"), cmd.x, cmd.y, FONT_SIZE[cmd.size], cmd.align, cmd.color, m);
+          return { prims: [t], box: t.box, shape: "box" };
+        };
+        const ip = this.interp(cmd.text);
+        if (!ip) return make(cmd.text);
+        return { ...make(ip.render(NO_VALUES)), live: { deps: ip.deps, build: (v) => make(ip.render(v)) } };
       }
       case "eq": {
         const size = FONT_SIZE[cmd.size];
@@ -283,30 +363,95 @@ export class SceneBuilder {
       case "plot": {
         const f = this.frame;
         if (!f) return null;
-        const fn = compileExpr(cmd.expr);
-        if (!fn) return null;
-        const polys = samplePlot(fn, f, cmd.from ?? f.xmin, cmd.to ?? f.xmax);
-        if (polys.length === 0) return null;
-        const prims = polys.map((p) => stroke(p, cmd.color, STROKE_W, cmd.dashed));
-        return { prims, box: unionBox(polys.map(ptsBox)), shape: "box" };
+        const c = this.compile(stripLhs(cmd.expr), true);
+        if (!c) return null;
+        const draw = (values: Values): Built => {
+          const polys = samplePlot(c.bind(values), f, cmd.from ?? f.xmin, cmd.to ?? f.xmax);
+          const prims = polys.map((p) => stroke(p, cmd.color, STROKE_W, cmd.dashed));
+          return { prims, box: polys.length ? unionBox(polys.map(ptsBox)) : frameBox(f), shape: "box" };
+        };
+        const first = draw(NO_VALUES);
+        if (c.deps.length === 0) return first.prims.length ? first : null;
+        return { ...first, live: { deps: c.deps, build: draw } };
       }
       case "point": {
         const f = this.frame;
-        if (!f) return null;
-        if (cmd.px < f.xmin || cmd.px > f.xmax || cmd.py < f.ymin || cmd.py > f.ymax) return null;
-        const [x, y] = toScreen(f, cmd.px, cmd.py);
-        const prims: Prim[] = [fill(circlePts(x, y, 6.5), cmd.color, 0.95)];
-        const box: Box = { x: x - 7, y: y - 7, w: 14, h: 14 };
-        if (cmd.label) {
-          const t = cornerLabel(x, y, cmd.label, cmd.color, m);
-          prims.push(t);
-          return { prims, box: unionBox([box, t.box]), shape: "box" };
-        }
-        return { prims, box, shape: "circle" };
+        return f ? this.point(cmd, f, key) : null;
       }
       default:
         return null;
     }
+  }
+
+  private point(cmd: Extract<Command, { cmd: "point" }>, f: Frame, key: number): (Built & { live?: Live; drag?: DragSpec }) | null {
+    const m = this.measure;
+    const coord = (v: number | string) => (typeof v === "number" ? { deps: [] as string[], bind: () => () => v } : this.compile(v, false));
+    const cx = coord(cmd.px);
+    const cy = coord(cmd.py);
+    if (!cx || !cy) return null;
+    const draw = (x: number, y: number, text: string | undefined, ring: boolean): Built => {
+      if (!(x >= f.xmin && x <= f.xmax && y >= f.ymin && y <= f.ymax)) return { prims: [], box: frameBox(f), shape: "box" };
+      const [sx, sy] = toScreen(f, x, y);
+      const prims: Prim[] = [];
+      // A faint ring says "you can move me".
+      if (ring) {
+        const pts = circlePts(sx, sy, 13);
+        prims.push(stroke([...pts, pts[0]!], cmd.color, 2, false, 0.5));
+      }
+      prims.push(fill(circlePts(sx, sy, 6.5), cmd.color, 0.95));
+      const rad = ring ? 15 : 7;
+      const box: Box = { x: sx - rad, y: sy - rad, w: rad * 2, h: rad * 2 };
+      if (text) {
+        const t = cornerLabel(sx, sy, text, cmd.color, m, ring ? 18 : 12);
+        prims.push(t);
+        return { prims, box: unionBox([box, t.box]), shape: "box" };
+      }
+      return { prims, box, shape: "circle" };
+    };
+    const labelOf = () => (cmd.label === undefined ? null : (this.interp(cmd.label) ?? { deps: [], render: () => cmd.label! }));
+
+    if (!cmd.drag) {
+      const label = labelOf();
+      const at = (values: Values) => draw(cx.bind(values)(), cy.bind(values)(), label?.render(values), false);
+      const deps = [...new Set([...cx.deps, ...cy.deps, ...(label?.deps ?? [])])];
+      const first = at(NO_VALUES);
+      if (deps.length === 0) return first.prims.length ? first : null;
+      return { ...first, live: { deps, build: at } };
+    }
+
+    // Draggable: its coordinates become variables (`p.x` and `p.y` for `#p`).
+    const base = cmd.id !== undefined && VAR_NAME.test(cmd.id.toLowerCase()) ? cmd.id.toLowerCase() : `@${key}`;
+    const xName = `${base}.x`;
+    const yName = `${base}.y`;
+    let onFn: DragSpec["onFn"];
+    if (cmd.on !== undefined) {
+      const c = this.compile(stripLhs(cmd.on), true);
+      if (!c) return null;
+      onFn = (x, values) => c.bind(values)(x);
+    }
+    const steps = dragSteps(f, cmd.snap);
+    let x0 = clampN(cx.bind(NO_VALUES)(), f.xmin, f.xmax);
+    let y0: number;
+    if (onFn) {
+      const on = onFn;
+      const s = settleOn(f, (x) => on(x, NO_VALUES), x0);
+      if (s === null) return null;
+      x0 = s;
+      y0 = on(x0, NO_VALUES);
+    } else y0 = clampN(cy.bind(NO_VALUES)(), f.ymin, f.ymax);
+    if (!Number.isFinite(x0) || !Number.isFinite(y0)) return null;
+    const stepX = cmd.snap ?? steps.gridX;
+    const stepY = onFn ? undefined : (cmd.snap ?? steps.gridY);
+    this.vars.set(xName, { value: x0, step: stepX });
+    this.vars.set(yName, { value: y0, step: stepY });
+    const label = labelOf();
+    const drag: DragSpec = { xName, yName, name: cmd.id ?? "point", color: cmd.color, frame: f, x0, y0, snap: cmd.snap, gridX: steps.gridX, gridY: steps.gridY, onFn };
+    const at = (values: Values): Built => {
+      const x = values.get(xName) ?? x0;
+      const y = values.get(yName) ?? y0;
+      return draw(x, y, label ? label.render(values) : `(${formatCoord(x, stepX)}, ${formatCoord(y, stepY)})`, true);
+    };
+    return { ...at(NO_VALUES), live: { deps: [...new Set([xName, yName, ...(label?.deps ?? [])])], build: at }, drag };
   }
 
   private edge(cmd: Extract<Command, { cmd: "edge" }>, r: Rand) {
@@ -447,11 +592,11 @@ function sideLabel(a: Pt, b: Pt, text: string, size: number, color: ChalkColor, 
 }
 
 /** Label up and to the right of a dot, flipped left near the right edge. */
-function cornerLabel(x: number, y: number, text: string, color: ChalkColor, m: Measure): TextPrim {
+function cornerLabel(x: number, y: number, text: string, color: ChalkColor, m: Measure, gap = 12): TextPrim {
   const size = 21;
   const w = m(text, size);
-  const right = x + 12 + w <= BOARD_W - MARGIN;
-  return textBlock(text.split("\n"), right ? x + 12 : x - 12, y - 16, size, right ? "start" : "end", color, m);
+  const right = x + gap + w <= BOARD_W - MARGIN;
+  return textBlock(text.split("\n"), right ? x + gap : x - gap, y - gap - 4, size, right ? "start" : "end", color, m);
 }
 
 function table(cmd: Extract<Command, { cmd: "table" }>, r: Rand, m: Measure) {

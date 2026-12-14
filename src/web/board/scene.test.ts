@@ -118,3 +118,67 @@ describe("timing", () => {
     expect(speedFactor(4000)).toBeCloseTo(0.25);
   });
 });
+
+describe("interactive scene", () => {
+  const live = (as: Action[]) => added(as).filter((e) => e.live);
+
+  it("declares sliders with a default value (min) and step", () => {
+    const [a] = run(`slider a -2 3\nslider b 0 1 value=0.33 step=0.25`);
+    expect(a).toEqual({ type: "slider", slider: { name: "a", label: "a", min: -2, max: 3, value: -2, step: 0.05, color: "white" } });
+    expect(run(`slider b 0 1 value=0.33 step=0.25`)[0]).toMatchObject({ slider: { value: 0.25 } });
+  });
+
+  it("makes only elements that read variables live, with their dependencies", () => {
+    const as = run(`axes 100 50 600 400 -3 3 -1 9
+slider a 0 2 value=1
+slider b -1 1
+plot "x^2" #static
+plot "a x^2 + b"
+text 750 100 "a is {a}"
+text 750 200 "{1, 2, 3}"`);
+    expect(live(as).map((e) => [e.kind, e.live!.deps])).toEqual([
+      ["plot", ["a", "b"]],
+      ["text", ["a"]],
+    ]);
+    const set = added(as).find((e) => e.kind === "text" && !e.live)!;
+    expect(texts(set)[0]!.lines).toEqual(["{1, 2, 3}"]);
+  });
+
+  it("redraws a live element for new values", () => {
+    const as = run(`axes 100 50 600 400 -3 3 -1 9\nslider a 0 2 value=1 step=0.1\nplot "a x^2"\ntext 750 100 "a = {a}, twice: {2a}"`);
+    const [plot, text] = live(as) as [SceneElement, SceneElement];
+    expect(texts(text)[0]!.lines).toEqual(["a = 1.0, twice: 2"]);
+    expect(texts({ ...text, ...text.live!.build(new Map([["a", 0.5]])) })[0]!.lines).toEqual(["a = 0.5, twice: 1"]);
+    const flat = plot.live!.build(new Map([["a", 0]]));
+    expect(flat.box.h).toBeLessThan(1);
+    expect(plot.box.h).toBeGreaterThan(100);
+  });
+
+  it("gives a draggable point variables that later lines can use", () => {
+    const as = run(`axes 100 50 600 400 -3 3 -1 9
+point 1 1 #P drag on="x^2"
+plot "2P.x(x - P.x) + P.x^2" dashed
+text 750 100 "slope {2p.x}"`);
+    const [pt, tangent, slope] = live(as) as [SceneElement, SceneElement, SceneElement];
+    expect(pt.drag).toMatchObject({ xName: "p.x", yName: "p.y", name: "P", x0: 1, y0: 1 });
+    expect(texts(pt)[0]!.lines).toEqual(["(1, 1)"]);
+    expect(tangent.live!.deps).toEqual(["p.x"]);
+    expect(texts({ ...slope, ...slope.live!.build(new Map([["p.x", 1.5]])) })[0]!.lines).toEqual(["slope 3"]);
+    const moved = pt.live!.build(new Map([["p.x", 2], ["p.y", 4]]));
+    expect(texts({ ...pt, ...moved })[0]!.lines).toEqual(["(2, 4)"]);
+    // Off the visible curve: nothing drawn, but the element stays so it can come back.
+    expect(pt.live!.build(new Map([["p.x", 2], ["p.y", 40]])).prims).toEqual([]);
+  });
+
+  it("places expression points and skips unknown variables", () => {
+    const as = run(`axes 100 50 600 400 -3 3 -1 9\nslider a -2 2 value=1\npoint "a" "a^2" label="Q"\nplot "a x + c"\npoint "c" 1`);
+    expect(added(as).map((e) => e.kind)).toEqual(["axes", "point"]);
+    expect(live(as)[0]!.live!.deps).toEqual(["a"]);
+  });
+
+  it("forgets variables on clear and needs axes for drag points", () => {
+    expect(added(run(`point 1 1 #p drag`))).toHaveLength(0);
+    const as = run(`axes 100 50 600 400 -3 3 -1 9\nslider a 0 1\nclear\naxes 100 50 600 400 -3 3 -1 9\nplot "a x"`);
+    expect(added(as).map((e) => e.kind)).toEqual(["axes", "axes"]);
+  });
+});

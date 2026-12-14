@@ -1,5 +1,5 @@
 // <quiz> block: one question at a time on a paper slip, graded instantly in the browser
-// where possible (mcq, multi, cloze, order); short answers go to the tutor. A wrong first
+// where possible (mcq, multi, cloze, order, expr); short answers go to the tutor. A wrong first
 // attempt is marked and the student tries again; the answer and explanation appear only
 // after a right answer or a second miss. After the last question the result is sent
 // automatically and the slip collapses into a compact summary.
@@ -7,6 +7,7 @@ import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Keyb
 import type { InteractiveBlockProps } from "./types";
 import { parseQuiz, type ClozeQuestion, type OrderQuestion, type QuizQuestion } from "./parse";
 import { gradeCloze, gradeMcq, gradeMulti, gradeOrder, hashString, seededShuffle } from "./grading";
+import { gradeExpr } from "./equiv";
 import { CONFIDENCE_LABEL, describeBlanks, describeChoice, describeOrder, formatQuizResult, truncate, type Confidence, type QuizRecord } from "./format";
 import { BlockMessage, LockedSlip, Placeholder, useAnnouncer } from "./common";
 import { Md, MdInline } from "./Md";
@@ -28,7 +29,7 @@ interface QState {
 }
 
 const isResolved = (s: Status) => s === "right" || s === "missed" || s === "sent";
-const usesConfidence = (q: QuizQuestion) => q.type === "mcq" || q.type === "multi" || q.type === "cloze";
+const usesConfidence = (q: QuizQuestion) => q.type === "mcq" || q.type === "multi" || q.type === "cloze" || q.type === "expr";
 const CONFIDENCES: Confidence[] = ["guess", "think", "sure"];
 
 function initState(q: QuizQuestion, seed: number): QState {
@@ -56,6 +57,7 @@ function canCheck(q: QuizQuestion, s: QState): boolean {
     case "order":
       return true;
     case "short":
+    case "expr":
       return s.text.trim() !== "";
   }
 }
@@ -73,6 +75,8 @@ function rightAnswer(q: QuizQuestion): string | null {
       return q.items.join(", ");
     case "short":
       return null;
+    case "expr":
+      return q.answers[0] ? `$${q.answers[0]}$` : null;
   }
 }
 
@@ -86,6 +90,8 @@ function retryText(q: QuizQuestion, s: QState): string {
       return q.blanks.length > 1 ? "Not quite. Check the marked blanks." : "Not quite. Try again.";
     case "order":
       return `Not quite: ${s.inPlace} of ${q.items.length} are in the right place. Try again.`;
+    case "expr":
+      return "Not quite. Try again.";
     default:
       return "Not quite.";
   }
@@ -99,6 +105,8 @@ function revealText(q: QuizQuestion): string {
       return "Not quite. The right options are marked.";
     case "cloze":
       return "Not quite. The accepted answers are shown.";
+    case "expr":
+      return "Not quite. One right answer:";
     default:
       return "Not quite. Here is the right order:";
   }
@@ -211,6 +219,11 @@ function QuizRunner({ questions, seed, onFinish }: { questions: QuizQuestion[]; 
       case "short":
         answer = JSON.stringify(s.text.trim());
         p.record = { attempts: [{ answer, correct: null }], text: s.text.trim() };
+        break;
+      case "expr":
+        correct = gradeExpr(q, s.text);
+        answer = JSON.stringify(s.text.trim());
+        p.blankMarks = correct === null ? null : [correct];
     }
     if (!p.record) p.record = { attempts: [...s.record.attempts, { answer, correct, confidence }] };
     const status: Status = correct === null ? "sent" : correct ? "right" : s.record.attempts.length >= 1 ? "missed" : "retry";
@@ -263,6 +276,11 @@ function QuizRunner({ questions, seed, onFinish }: { questions: QuizQuestion[]; 
         {s.status === "right" ? <CheckIcon /> : <CrossIcon />}
         <div>
           <p className="mb-verdict">{s.status === "right" ? "Right." : revealText(q)}</p>
+          {s.status === "missed" && q.type === "expr" && q.answers[0] && (
+            <p className="mb-reveal-answer">
+              <MdInline text={`$${q.answers[0]}$`} />
+            </p>
+          )}
           {s.status === "missed" && q.type === "order" && (
             <ol className="mb-reveal-list">
               {q.items.map((it, i) => (
@@ -361,6 +379,31 @@ function QuizRunner({ questions, seed, onFinish }: { questions: QuizQuestion[]; 
           rows={4}
           placeholder="Your answer, in your own words"
         />
+      )}
+
+      {q.type === "expr" && (
+        <>
+          <input
+            type="text"
+            className={`mb-input${s.blankMarks?.[0] === true ? " is-right" : s.blankMarks?.[0] === false ? " is-wrong" : ""}`}
+            value={s.text}
+            onChange={(e) => patch({ text: e.target.value, blankMarks: null })}
+            disabled={resolved}
+            aria-labelledby={qid}
+            aria-describedby={resolved ? undefined : `${qid}-syntax`}
+            aria-invalid={s.blankMarks?.[0] === false ? true : undefined}
+            placeholder="Your answer"
+            autoComplete="off"
+            autoCapitalize="off"
+            autoCorrect="off"
+            spellCheck={false}
+          />
+          {!resolved && (
+            <p className="mb-note" id={`${qid}-syntax`}>
+              Type it plainly: <code className="mb-code-inline">x^2</code> for powers, <code className="mb-code-inline">sqrt(x)</code> for roots.
+            </p>
+          )}
+        </>
       )}
 
       {feedback}

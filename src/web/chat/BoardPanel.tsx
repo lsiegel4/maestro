@@ -1,14 +1,15 @@
 // The board panel: shows the latest board (or one reopened from a transcript chip),
 // and lets the student draw on it and send the drawing to the tutor.
 
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Board, type BoardHandle } from "../board/Board";
 import { countRender } from "../lib/dev";
-import { pinBoard, sendMessage } from "../store/actions";
-import { selectBoards, selectBusy } from "../store/derive";
+import { noteBoardState, pinBoard, predict, sendMessage } from "../store/actions";
+import { selectBoards, selectBusy, selectPredictGate } from "../store/derive";
 import { makeNotice, useStore } from "../store/store";
 import { composerBridge } from "./composer-bridge";
 import { PencilIcon } from "./icons";
+import { PredictGate } from "./PredictGate";
 
 const MemoBoard = memo(Board);
 
@@ -31,6 +32,17 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
   const latest = boards[boards.length - 1]!;
   const pinned = pin ? boards.find((b) => b.key === pin) : undefined;
   const shown = pinned ?? latest;
+  const gated = useStore((s) => selectPredictGate(s, shown));
+  const prediction = useStore((s) => s.predictions[shown.key]);
+  // Right after a prediction the board mounts as if live, so it draws (or plays) in front of the student.
+  const [revealing, setRevealing] = useState<string | null>(null);
+  useEffect(() => {
+    if (!revealing) return;
+    const t = setTimeout(() => setRevealing(null), 100);
+    return () => clearTimeout(t);
+  }, [revealing]);
+  // Sliders and dragged points: the tutor hears the final values with the student's next message.
+  const onInteract = useCallback((summary: string) => noteBoardState(shown.key, shown.title, summary), [shown.key, shown.title]);
   // Animate in only when the first board arrives live, not when opening an old chat.
   const [enter] = useState(() => latest.live);
 
@@ -79,7 +91,7 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
   const showBack = !!pinned && pinned !== latest;
   // On phones Draw sits in the bar above the board, so the board doesn't cost a row of tools.
   const drawButton = (
-    <button type="button" className="button small" aria-pressed={ink} onClick={() => setInk(!ink)}>
+    <button type="button" className="button small" aria-pressed={ink} disabled={gated} onClick={() => setInk(!ink)}>
       <PencilIcon /> Draw
     </button>
   );
@@ -103,18 +115,34 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
       )}
       <div className="board-body" hidden={narrow && collapsed}>
         <div className="board-frame">
-          <MemoBoard
-            key={shown.lineage}
-            ref={boardRef}
-            source={shown.source}
-            mode={shown.mode}
-            title={shown.title}
-            live={shown.live}
-            inkEnabled={ink}
-            onInkChange={setHasInk}
-            fill
-          />
+          {gated ? (
+            <PredictGate
+              entry={shown}
+              onLock={(p) => {
+                predict(shown.key, shown.title, p);
+                setRevealing(shown.key);
+              }}
+            />
+          ) : (
+            <MemoBoard
+              key={shown.lineage}
+              ref={boardRef}
+              source={shown.source}
+              mode={shown.mode}
+              title={shown.title}
+              live={shown.live || revealing === shown.key}
+              inkEnabled={ink}
+              onInkChange={setHasInk}
+              onInteract={onInteract}
+              fill
+            />
+          )}
         </div>
+        {prediction && !gated && (
+          <p className="board-prediction">
+            You predicted: <strong>{prediction}</strong>
+          </p>
+        )}
         {(!narrow || ink || showBack) && (
           <div className="board-tools">
             {showBack && (

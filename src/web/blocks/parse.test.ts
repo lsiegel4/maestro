@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fixLatexEscapes, parseExercise, parseLooseJson, parseQuiz, repairJson } from "./parse";
+import { fixLatexEscapes, parseExercise, parseLooseJson, parseQuiz, parseWorked, repairJson } from "./parse";
 
 describe("parseLooseJson", () => {
   it("parses plain JSON and strips code fences", () => {
@@ -84,6 +84,63 @@ describe("parseQuiz", () => {
   it("returns null when nothing is usable", () => {
     expect(parseQuiz("{oops")).toBeNull();
     expect(parseQuiz('{"questions":[]}')).toBeNull();
+  });
+  it("reads expr questions: answer as string, list or number, optional vars", () => {
+    const one = (q: object) => parseQuiz(JSON.stringify({ questions: [q] }))!.questions[0]!;
+    expect(one({ type: "expr", q: "Expand $2(x+1)$", answer: "2x+2", vars: ["X"], explain: "Distribute." })).toEqual({
+      type: "expr",
+      q: "Expand $2(x+1)$",
+      answers: ["2x+2"],
+      vars: ["x"],
+      explain: "Distribute.",
+    });
+    expect(one({ type: "expression", q: "Q", answers: ["1/2", 0.5] })).toEqual({ type: "expr", q: "Q", answers: ["1/2", "0.5"] });
+    expect(one({ type: "numeric", q: "Q", answer: 4 })).toMatchObject({ type: "expr", answers: ["4"] });
+    expect(one({ type: "expr", q: "Q", answer: "$|x|$", vars: "x, y" })).toMatchObject({ answers: ["|x|"], vars: ["x", "y"] });
+    expect(one({ type: "expr", q: "Q" })).toMatchObject({ answers: [] });
+  });
+});
+
+describe("parseWorked", () => {
+  const doc = `{"problem":"Solve $2x + 3 = 11$.",
+    "steps":[
+      {"text":"Subtract 3 from both sides.","math":"2x = 8"},
+      {"text":"Divide both sides by 2.","prompt":"x =","answer":"4"},
+      {"math":"x = 4","fade":"text"},
+    ]}`;
+  it("reads the documented shape with a title attribute", () => {
+    const w = parseWorked(doc, { title: "Two-step equation" })!;
+    expect(w.title).toBe("Two-step equation");
+    expect(w.problem).toBe("Solve $2x + 3 = 11$.");
+    expect(w.steps).toEqual([
+      { text: "Subtract 3 from both sides.", math: "2x = 8", fade: null, answers: [], prompt: "" },
+      { text: "Divide both sides by 2.", math: "x = 4", fade: "result", answers: ["4"], prompt: "x =" },
+      { text: "", math: "x = 4", fade: "move", answers: [], prompt: "" },
+    ]);
+  });
+  it("tolerates fences, numbers, $ wrapping, single-backslash TeX and string steps", () => {
+    const w = parseWorked('```json\n{"title":"T","steps":["Start here.",{"text":"Halve","math":"$x = \frac{8}{2}$","answer":[4,"8/2"],"vars":["x"]}]}\n```')!;
+    expect(w.title).toBe("T");
+    expect(w.steps[0]).toMatchObject({ text: "Start here.", fade: null });
+    expect(w.steps[1]).toEqual({ text: "Halve", math: "x = \\frac{8}{2}", fade: "result", answers: ["4", "8/2"], prompt: "", vars: ["x"] });
+  });
+  it("grades a faded line without an answer against the line itself", () => {
+    const w = parseWorked('{"steps":[{"text":"Divide by 2","math":"x = 4","fade":true}]}')!;
+    expect(w.steps[0]).toMatchObject({ fade: "result", answers: ["4", "x = 4"] });
+    expect(parseWorked('{"steps":[{"text":"Divide by 2","math":"x = 4","fade":"none"}]}')!.steps[0]!.fade).toBeNull();
+  });
+  it("keeps plain words in a prompt readable as TeX", () => {
+    const prompt = (p: string) => parseWorked(JSON.stringify({ steps: [{ text: "Solve", prompt: p, answer: "1" }] }))!.steps[0]!.prompt;
+    expect(prompt("smaller x =")).toBe("\\text{smaller }x =");
+    expect(prompt("Multiplier in front:")).toBe("\\text{Multiplier in front:}");
+    expect(prompt("\\rho =")).toBe("\\rho =");
+    expect(prompt("d/dx x^4 =")).toBe("d/dx x^4 =");
+    expect(prompt("\\text{area} =")).toBe("\\text{area} =");
+  });
+  it("returns null for broken or empty bodies", () => {
+    expect(parseWorked('{"problem":"x","steps":[{"text":')).toBeNull();
+    expect(parseWorked('{"problem":"x","steps":[]}')).toBeNull();
+    expect(parseWorked("")).toBeNull();
   });
 });
 

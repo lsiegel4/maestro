@@ -1,7 +1,7 @@
 // Shared props for interactive blocks rendered inline in the conversation.
 
 export interface BlockResult {
-  /** Compact text sent to the tutor, starting with "[quiz result]" or "[exercise result]". */
+  /** Compact text sent to the tutor, starting with "[quiz result]", "[exercise result]" or "[worked result]". */
   text: string;
   /** Short summary shown in the student's transcript, e.g. "Quiz: 3 of 4 right". */
   display: string;

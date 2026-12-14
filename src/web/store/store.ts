@@ -68,6 +68,10 @@ export interface State {
   review: { due: number; total: number; nextDue: number | null } | null;
   /** The cards of a review sitting in progress (null when not reviewing). */
   reviewCards: ReviewCard[] | null;
+  /** Predictions the student locked in before seeing a board, by board key. */
+  predictions: Record<string, string>;
+  /** Interface notes for the tutor (a prediction, board settings), sent with the next message. */
+  notes: Record<string, string>;
   /** Bumped whenever a tutor reply in the current session finishes. */
   lastDone: { messageId: string; status: MessageStatus; n: number } | null;
 }
@@ -104,6 +108,8 @@ export function initialState(): State {
     more: normalizePrefs(load<unknown>(MORE_KEY, [])),
     review: null,
     reviewCards: null,
+    predictions: {},
+    notes: {},
     lastDone: null,
   };
 }

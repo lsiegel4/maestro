@@ -1,0 +1,45 @@
+/* <teachback>: a classmate's question, then the student's explanation. */
+
+.tb-peer {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s-3);
+}
+
+.tb-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--paper-3);
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.tb-bubble {
+  min-width: 0;
+  padding: var(--s-2) var(--s-3);
+  border-radius: 4px var(--r-md) var(--r-md) var(--r-md);
+  background: var(--paper-2);
+}
+
+.tb-name {
+  display: block;
+  margin-bottom: 2px;
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+
+.tb-text {
+  min-height: 6.5em;
+}
+
+.tb-sent {
+  margin-top: var(--s-2) !important;
+  white-space: pre-wrap;
+  color: var(--ink-2);
+}

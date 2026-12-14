@@ -55,7 +55,7 @@ It goes down
 {"prompt":"Write \`density(m, v)\` that returns mass divided by volume.","starter":"def density(m, v):\\n    pass\\n","tests":[{"call":"density(10, 2)","expect":5}],"hint":"It's one division."}
 </exercise>
 Here is why the ice lattice is roomy:
-<explainer title="Why the ice lattice is roomy">
+<explainer title="Why the ice lattice is roomy" predict="When water freezes, do its molecules pack closer or spread apart?" options="Closer together|Further apart|About the same">
 step "In liquid water, molecules tumble close together."
 dot 300 300
 dot 330 310
@@ -66,6 +66,27 @@ step "The hexagons leave open space, so the same mass fills more volume."
 text 500 300 "space" color=yellow
 </explainer>
 Which part of the molecule do you think makes those bonds?`,
+  `You've got the whole chain now. Let's check it holds up: explain it to someone who has it backwards.
+<teachback to="Sam" title="Why ice floats">
+{"prompt":"Ice floats because it’s lighter than water, right? But a big iceberg is heavy... so why doesn’t it sink?","points":["floating depends on density (mass per volume), not weight","water expands when it freezes, so ice is less dense","the iceberg displaces water weighing as much as it does"]}
+</teachback>`,
+  `Let's put numbers on it. Step through this one; a couple of steps are yours.
+<worked title="Does the block float?">
+{"problem":"A block has mass 600 g and volume 800 cm³. Does it float in water (1 g/cm³)?","steps":[{"text":"Density is mass over volume.","math":"\\\\rho = \\\\frac{600}{800}"},{"text":"Do the division.","prompt":"\\\\rho =","answer":"0.75"},{"math":"0.75 < 1 \\\\text{, so it floats}","fade":"text"}]}
+</worked>`,
+  `Now one without the steps.
+<quiz>
+{"questions":[{"type":"expr","q":"Ice is 0.92 g/cm³. How many cm³ does 46 g of ice fill?","answer":"50"},{"type":"expr","q":"A block of mass 300 g has volume $x$ cm³. Write its density.","answer":"300/x","vars":["x"],"explain":"Density is mass over volume."}]}
+</quiz>`,
+  `Last one: play with the curve. Move $a$ and drag P, then tell me where the slope is zero.
+<board title="Slope along a curve">
+slider a 0.5 2 value=1 step=0.1 label="steepness a"
+axes 80 60 520 460 -3 3 -1 9 grid
+plot "a x^2" color=yellow
+point 1 1 #P on="a x^2" color=pink
+plot "2a P.x (x - P.x) + a P.x^2" color=blue dashed
+text 660 160 "slope at P: {2a P.x}" size=lg color=pink
+</board>`,
 ];
 
 const now = Date.now();
@@ -210,6 +231,8 @@ class MockSocket implements SocketLike {
   }
 
   private userTurn(sessionId: string, text: string, meta?: ChatMessage["meta"], isRetry = false): void {
+    // Interface notes (a prediction, board settings) only go to the tutor; log them for dev checks.
+    if (meta?.notes) console.info("[mock] notes for the tutor:", meta.notes);
     if (!isRetry) {
       const user: ChatMessage = { id: `m${++this.seq}`, sessionId, role: "user", text, meta, status: "done", createdAt: Date.now() };
       this.messages[sessionId]!.push(user);
