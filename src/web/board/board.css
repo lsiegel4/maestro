@@ -48,6 +48,7 @@
 
 .mb-stage,
 .mb-svg,
+.mb-handles,
 .mb-ink {
   position: absolute;
   inset: 0;
@@ -67,6 +68,49 @@
 
 .mb-ink {
   pointer-events: none;
+}
+
+/* Draggable points: handles over the drawing, under student ink. Only the handles take input. */
+.mb-handles {
+  pointer-events: none;
+  overflow: hidden;
+}
+.mb-drag {
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  outline: none;
+}
+.mb-handles[data-ink] .mb-drag {
+  pointer-events: none;
+}
+.mb-drag[data-dragging] {
+  cursor: grabbing;
+}
+.mb-drag-hit {
+  fill: transparent;
+  stroke: transparent;
+  /* Screen pixels, whatever the camera's zoom: a touch target of about 44px. */
+  stroke-width: 32px;
+  vector-effect: non-scaling-stroke;
+  pointer-events: all;
+}
+.mb-drag-ring {
+  fill: none;
+  stroke-width: 2.6;
+  stroke-dasharray: 5 5;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--t-fast, 120ms);
+}
+.mb-drag:hover .mb-drag-ring,
+.mb-drag[data-dragging] .mb-drag-ring {
+  opacity: 0.75;
+}
+.mb-drag:focus-visible .mb-drag-ring {
+  opacity: 1;
+  stroke-width: 3.4;
+  stroke-dasharray: none;
 }
 .mb-ink[data-enabled="true"] {
   pointer-events: auto;
@@ -102,6 +146,94 @@
 }
 .mb-eq .katex {
   color: inherit;
+}
+
+/* Sliders: a strip under the board (never over the drawing), on --slate-2 like the player. */
+.mb-vars {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 232px), 1fr));
+  column-gap: var(--s-5, 24px);
+  padding: var(--s-1, 4px) var(--s-4, 16px);
+  background: var(--slate-2, #2c4339);
+  color: var(--chalk, #eceae2);
+}
+.mb-var {
+  --mb-c: var(--chalk, #eceae2);
+  display: flex;
+  align-items: center;
+  gap: var(--s-3, 12px);
+  min-height: 44px;
+  min-width: 0;
+  max-width: 440px;
+}
+.mb-var-name,
+.mb-var-value {
+  flex: none;
+  font-family: var(--font-hand, "Shantell Sans Variable", cursive);
+  font-size: 17px;
+  line-height: 1.2;
+}
+.mb-var-name {
+  max-width: 45%;
+  color: var(--mb-c);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mb-var-value {
+  min-width: 3.4em;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-range {
+  flex: 1;
+  min-width: 72px;
+  height: 40px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+.mb-range:focus {
+  outline: none;
+}
+.mb-range::-webkit-slider-runnable-track {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(236, 234, 226, 0.28);
+}
+.mb-range::-moz-range-track {
+  height: 3px;
+  border-radius: 2px;
+  background: rgba(236, 234, 226, 0.28);
+}
+.mb-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  margin-top: -8.5px;
+  border: 3px solid var(--slate-2, #2c4339);
+  border-radius: 50%;
+  background: var(--mb-c);
+  box-shadow: 0 0 0 1px rgba(236, 234, 226, 0.25);
+}
+.mb-range::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 3px solid var(--slate-2, #2c4339);
+  border-radius: 50%;
+  background: var(--mb-c);
+  box-shadow: 0 0 0 1px rgba(236, 234, 226, 0.25);
+}
+.mb-range:focus-visible::-webkit-slider-thumb {
+  box-shadow: 0 0 0 2px var(--chalk, #eceae2);
+}
+.mb-range:focus-visible::-moz-range-thumb {
+  box-shadow: 0 0 0 2px var(--chalk, #eceae2);
 }
 
 /* Explainer player: under the board, on --slate-2, deliberately quiet. */
@@ -237,5 +369,8 @@
 @media (prefers-reduced-motion: reduce) {
   .mb-caption {
     animation: none;
+  }
+  .mb-drag-ring {
+    transition: none;
   }
 }

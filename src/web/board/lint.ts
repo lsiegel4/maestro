@@ -2,12 +2,14 @@
 // widths and reports what would make a board hard to read. Used by the tutor evals; cheap
 // enough to run in the UI later (e.g. to warn or auto-fit).
 
+import { compileExprIn, stripLhs, unknownNames } from "./expr";
 import type { Box } from "./geometry";
 import { estimateWidth } from "./measure";
-import { parseLine } from "./parse";
+import { parseLine, sliderProblem, type Command } from "./parse";
 import { BOARD_H, BOARD_W, SceneBuilder, type SceneElement } from "./scene";
+import { splitInterp } from "./vars";
 
-export type LintKind = "parse" | "bounds" | "overlap" | "crowded" | "tiny-text" | "sparse";
+export type LintKind = "parse" | "interactive" | "bounds" | "overlap" | "crowded" | "tiny-text" | "sparse";
 
 export interface LintIssue {
   kind: LintKind;
@@ -57,6 +59,32 @@ function textBoxes(p: Placed): { box: Box; size: number }[] {
   return out;
 }
 
+/** Mistakes in sliders and draggable points: undefined variables, a drag point without axes. */
+function interactiveIssues(cmd: Command, names: string[], hasFrame: boolean): string[] {
+  const out: string[] = [];
+  const check = (what: string, src: string, extra: string[] = []) => {
+    const u = unknownNames(src, [...extra, ...names]);
+    if (u.length) out.push(`${what} uses undefined ${u.length > 1 ? "variables" : "variable"} ${u.join(", ")}`);
+  };
+  // Braces in text are only an expression when they would compile with the names declared.
+  const checkText = (what: string, text: string) => {
+    for (const p of splitInterp(text)) {
+      if (typeof p === "string") continue;
+      const u = unknownNames(p.src, names);
+      if (u.length && compileExprIn(p.src, [...names, ...u])) out.push(`${what} uses undefined ${u.length > 1 ? "variables" : "variable"} ${u.join(", ")}`);
+    }
+  };
+  if (cmd.cmd === "plot") check("plot", stripLhs(cmd.expr), ["x"]);
+  else if (cmd.cmd === "text") checkText("text", cmd.text);
+  else if (cmd.cmd === "point") {
+    if (cmd.drag && !hasFrame) out.push("draggable point needs axes before it");
+    for (const c of [cmd.px, cmd.py]) if (typeof c === "string") check("point", c);
+    if (cmd.on !== undefined) check("point on=", stripLhs(cmd.on), ["x"]);
+    if (cmd.label !== undefined) checkText("point label", cmd.label);
+  }
+  return out;
+}
+
 export function lintBoard(source: string): LintReport {
   const issues: LintIssue[] = [];
   const builder = new SceneBuilder(estimateWidth);
@@ -67,9 +95,12 @@ export function lintBoard(source: string): LintReport {
     if (!raw.trim()) return;
     const cmd = parseLine(raw);
     if (!cmd) {
-      issues.push({ kind: "parse", severity: "error", detail: `unreadable line: ${raw.trim().slice(0, 60)}`, line });
+      const slider = sliderProblem(raw);
+      if (slider) issues.push({ kind: "interactive", severity: "error", detail: slider, line });
+      else issues.push({ kind: "parse", severity: "error", detail: `unreadable line: ${raw.trim().slice(0, 60)}`, line });
       return;
     }
+    for (const detail of interactiveIssues(cmd, builder.varNames, builder.hasFrame)) issues.push({ kind: "interactive", severity: "error", detail, line });
     for (const a of builder.push(cmd, raw)) {
       if (a.type === "add") placed.push({ el: a.el, line, dx: 0, dy: 0 });
       else if (a.type === "clear") placed = [];

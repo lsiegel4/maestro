@@ -3,15 +3,17 @@
 // re-render them. See docs/teaching-blocks.md for the command language.
 import "katex/dist/katex.min.css";
 import "./board.css";
-import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent } from "react";
+import { forwardRef, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent } from "react";
 import { Camera } from "./camera";
 import { BoardEngine } from "./engine";
 import { renderPNG } from "./export";
 import { InkSurface } from "./ink";
+import { Interact } from "./interact";
 import { whenHandFontReady } from "./measure";
 import { SceneBuilder } from "./scene";
 import { Stage } from "./stage";
 import { DEFAULT_PALETTE, SLATE, readPalette, surfaceLayers, type Palette } from "./texture";
+import { formatValue } from "./vars";
 
 export interface BoardProps {
   /** Command lines (docs/teaching-blocks.md). Grows while streaming. For `extend` boards the
@@ -26,10 +28,13 @@ export interface BoardProps {
   onInkChange?: (hasInk: boolean) => void;
   /** Fill the parent's height instead of keeping a 5:3 box; the camera fits the drawing to it. */
   fill?: boolean;
+  /** The student moved a slider or dragged a point. Called ~400ms after they stop, with the
+   *  current values, e.g. `a = 1.5, b = 0; P = (2, 4)`, for the tutor's next message. */
+  onInteract?: (summary: string) => void;
 }
 
 export interface BoardHandle {
-  /** PNG data URL of the board including student ink, for sending to the tutor. */
+  /** PNG data URL of the board including student ink and slider values, for sending to the tutor. */
   exportPNG(): Promise<string>;
   clearInk(): void;
 }
@@ -39,20 +44,25 @@ let instances = 0;
 const reducedMotionQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null);
 
 export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, ref) {
-  const { source, mode, title, live, inkEnabled = false, onInkChange, fill = false } = props;
+  const { source, mode, title, live, inkEnabled = false, onInkChange, fill = false, onInteract } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const stageHostRef = useRef<HTMLDivElement>(null);
   const inkSvgRef = useRef<SVGSVGElement>(null);
+  const handlesRef = useRef<SVGSVGElement>(null);
   const stageRef = useRef<Stage | null>(null);
   const engineRef = useRef<BoardEngine | null>(null);
   const inkRef = useRef<InkSurface | null>(null);
+  const interactRef = useRef<Interact | null>(null);
   const colorsRef = useRef<{ palette: Palette; slate: string }>({ palette: DEFAULT_PALETTE, slate: SLATE });
   const [engine, setEngine] = useState<BoardEngine | null>(null);
-  const latest = useRef({ source, live, title });
-  latest.current = { source, live, title };
+  const [interact, setInteract] = useState<Interact | null>(null);
+  const latest = useRef({ source, live, title, inkEnabled });
+  latest.current = { source, live, title, inkEnabled };
   const onInkRef = useRef(onInkChange);
   onInkRef.current = onInkChange;
+  const onInteractRef = useRef(onInteract);
+  onInteractRef.current = onInteract;
 
   // Engine + stage live as long as the mode does. Initial source: instant unless live.
   useLayoutEffect(() => {
@@ -61,9 +71,11 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
     colorsRef.current = colors;
     const stage = new Stage(host, colors.palette, `mb${++instances}`);
     const mq = reducedMotionQuery();
-    const camera = new Camera([stage.svg, inkSvgRef.current!], surfaceRef.current!, () => !!mq?.matches);
+    const camera = new Camera([stage.svg, handlesRef.current!, inkSvgRef.current!], surfaceRef.current!, () => !!mq?.matches);
     stage.setCamera(camera);
-    const eng = new BoardEngine({ stage, mode, reducedMotion: !!mq?.matches, ready: whenHandFontReady() });
+    const inter = new Interact(stage, handlesRef.current!, (summary) => onInteractRef.current?.(summary));
+    inter.setInk(latest.current.inkEnabled);
+    const eng = new BoardEngine({ stage: inter, mode, reducedMotion: !!mq?.matches, ready: whenHandFontReady() });
     const t = latest.current.title;
     stage.setLabel(t ? `Chalkboard: ${t}` : "Chalkboard");
     eng.setSource(latest.current.source, latest.current.live);
@@ -71,11 +83,15 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
     mq?.addEventListener?.("change", onMq);
     stageRef.current = stage;
     engineRef.current = eng;
+    interactRef.current = inter;
     inkRef.current?.setPaint(stage.paint("yellow"));
     setEngine(eng);
+    setInteract(inter);
     return () => {
       mq?.removeEventListener?.("change", onMq);
       eng.destroy();
+      inter.destroy();
+      interactRef.current = null;
       camera.destroy();
       stage.destroy();
       stageRef.current = null;
@@ -106,6 +122,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
 
   useLayoutEffect(() => {
     inkRef.current?.setEnabled(inkEnabled);
+    interactRef.current?.setInk(inkEnabled);
   }, [inkEnabled]);
 
   useImperativeHandle(
@@ -120,6 +137,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
           ink: inkRef.current ? inkRef.current.strokes.map((s) => s.d) : [],
           palette: colorsRef.current.palette,
           slate: colorsRef.current.slate,
+          footer: interactRef.current?.summary() || undefined,
         });
       },
       clearInk() {
@@ -134,6 +152,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
     <div className="mb-root" ref={rootRef} data-fill={fill || undefined}>
       <div className="mb-board" ref={surfaceRef} style={surface ? { backgroundImage: `url(${surface.grain}), url(${surface.haze})` } : undefined}>
         <div className="mb-stage" ref={stageHostRef} />
+        <svg className="mb-handles" ref={handlesRef} />
         {title && (
           <span className="mb-title-tag" aria-hidden="true">
             {title}
@@ -141,10 +160,42 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
         )}
         <svg className="mb-ink" ref={inkSvgRef} data-enabled={inkEnabled} aria-hidden={!inkEnabled} aria-label={inkEnabled ? "Drawing area: sketch on the board" : undefined} />
       </div>
+      {interact && <Sliders interact={interact} palette={colorsRef.current.palette} />}
       {mode === "explainer" && engine && <Player engine={engine} />}
     </div>
   );
 });
+
+/** Slider strip under the board (never over the drawing): native range inputs, chalk-styled. */
+function Sliders({ interact, palette }: { interact: Interact; palette: Palette }) {
+  const sliders = useSyncExternalStore(interact.subscribe, interact.getSliders, interact.getSliders);
+  if (sliders.length === 0) return null;
+  return (
+    <div className="mb-vars" role="group" aria-label="Sliders">
+      {sliders.map(({ spec, value }) => {
+        const shown = formatValue(value, spec.step);
+        return (
+          <label key={spec.name} className="mb-var" style={{ "--mb-c": palette[spec.color] } as CSSProperties}>
+            <span className="mb-var-name">{spec.label}</span>
+            <input
+              type="range"
+              className="mb-range"
+              min={spec.min}
+              max={spec.max}
+              step={spec.step}
+              value={value}
+              aria-valuetext={`${spec.label} = ${shown}`}
+              onChange={(e) => interact.setSlider(spec.name, e.currentTarget.valueAsNumber)}
+            />
+            <span className="mb-var-value" aria-hidden="true">
+              {shown}
+            </span>
+          </label>
+        );
+      })}
+    </div>
+  );
+}
 
 function Player({ engine }: { engine: BoardEngine }) {
   const s = useSyncExternalStore(engine.subscribe, engine.getState, engine.getState);

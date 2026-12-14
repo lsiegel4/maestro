@@ -45,3 +45,27 @@ describe("lintBoard", () => {
     expect(kinds('text 300 300 "A"\nclear\ntext 300 300 "B"')).not.toContain("overlap");
   });
 });
+
+describe("lintBoard: interactive", () => {
+  const interactive = (src: string) => lintBoard(src).issues.filter((i) => i.kind === "interactive").map((i) => i.detail);
+
+  it("passes a correct interactive board", () => {
+    expect(
+      interactive(`axes 80 60 560 460 -4 4 -2 8 grid
+slider a -2 3 value=1 step=0.1
+plot "a x^2"
+point 1 1 #p drag on="a x^2"
+plot "2a p.x(x - p.x) + p.y" dashed
+text 700 120 "slope at P: {2a p.x}"
+text 700 200 "a set: {1, 2}"`),
+    ).toEqual([]);
+  });
+
+  it("flags undefined variables, bad sliders and drag points without axes", () => {
+    expect(interactive(`axes 80 60 560 460 -4 4 -2 8\nslider a 0 1\nplot "a x^2 + b"`)).toEqual(["plot uses undefined variable b"]);
+    expect(interactive(`axes 80 60 560 460 -4 4 -2 8\npoint "k" 1`)).toEqual(["point uses undefined variable k"]);
+    expect(interactive(`axes 80 60 560 460 -4 4 -2 8\npoint 1 1 #q drag\ntext 700 100 "slope {2p.x}"`)).toEqual(["text uses undefined variable p.x"]);
+    expect(interactive(`slider a 3 1`)).toEqual(["slider MIN must be less than MAX"]);
+    expect(interactive(`point 1 1 #p drag`)).toEqual(["draggable point needs axes before it"]);
+  });
+});

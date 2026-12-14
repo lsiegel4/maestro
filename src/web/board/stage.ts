@@ -123,6 +123,23 @@ export class Stage {
     for (const a of this.anims) if (a.playState === "paused") a.play();
   }
 
+  /** Redraws an element in place with new primitives: no animation. The camera only pulls back,
+   *  when the element outgrows the view (a live label going from "2" to "−1.54"). */
+  update(el: SceneElement) {
+    const e = this.entries.get(el.key);
+    if (!e) return;
+    const nodes = el.prims.map((p) => this.primNode(p));
+    e.inner.replaceChildren(...nodes.filter((n): n is SVGElement => n !== null));
+    e.el = el;
+    e.nodes = nodes;
+    this.camera?.include({ x: el.box.x + e.offset[0], y: el.box.y + e.offset[1], w: el.box.w, h: el.box.h }, false);
+  }
+
+  /** An element's `move` offset (board units). */
+  offsetOf(key: number): Pt {
+    return this.entries.get(key)?.offset ?? [0, 0];
+  }
+
   /** Elements currently on the board, in paint order, with their move offsets. */
   visible(): { el: SceneElement; offset: Pt }[] {
     return [...this.entries.values()].map((e) => ({ el: e.el, offset: e.offset }));

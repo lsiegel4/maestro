@@ -1,7 +1,7 @@
 // Board command language parser (docs/teaching-blocks.md). The tutor model writes these
 // lines, so everything here is tolerant: a malformed line yields null, never a throw.
 
-import { evalConst } from "./expr";
+import { compileExprIn, evalConst } from "./expr";
 
 export const CHALK_COLORS = ["white", "yellow", "pink", "blue", "green", "orange", "dim"] as const;
 export type ChalkColor = (typeof CHALK_COLORS)[number];
@@ -50,7 +50,9 @@ export type Command = Base &
         color: ChalkColor;
       }
     | { cmd: "plot"; expr: string; color: ChalkColor; from?: number; to?: number; dashed: boolean }
-    | { cmd: "point"; px: number; py: number; label?: string; color: ChalkColor }
+    /** Coordinates are numbers or expressions over variables (`point "a" "a^2"`). */
+    | { cmd: "point"; px: number | string; py: number | string; label?: string; color: ChalkColor; drag: boolean; snap?: number; on?: string }
+    | { cmd: "slider"; name: string; label: string; min: number; max: number; value?: number; step?: number; color: ChalkColor }
     | { cmd: "highlight"; target: string; color: ChalkColor }
     | { cmd: "erase"; target: string }
     | { cmd: "move"; target: string; dx: number; dy: number }
@@ -239,7 +241,49 @@ class Args {
   }
 }
 
-const KNOWN_FLAGS = new Set(["dashed", "fill", "filled", "smooth", "closed", "both", "grid", "directed"]);
+const KNOWN_FLAGS = new Set(["dashed", "fill", "filled", "smooth", "closed", "both", "grid", "directed", "drag", "draggable"]);
+
+/** Variable names: a lowercase letter, then letters, digits or _. */
+export const VAR_NAME = /^[a-z][a-z0-9_]*$/;
+
+/** x is the plot variable; constants and functions keep their meaning. */
+export function isReservedName(name: string): boolean {
+  return name === "x" || evalConst(name) !== null || compileExprIn(`${name}(1)`, []) !== null;
+}
+
+/** `slider NAME MIN MAX ...` as a command, or what is wrong with it (shared with the linter). */
+function readSlider(tokens: Token[]): Extract<Command, { cmd: "slider" }> | string {
+  const first = tokens[0];
+  const raw = first && (first.t === "word" || first.t === "str") ? first.v.trim() : undefined;
+  if (!raw) return "slider needs a name first: slider a MIN MAX";
+  const name = raw.toLowerCase();
+  if (!VAR_NAME.test(name)) return `slider name "${raw}" must be a letter followed by letters, digits or _`;
+  if (isReservedName(name)) return `slider name "${raw}" is already x, a constant or a function`;
+  const a = new Args(tokens.slice(1));
+  const [min, max] = a.nums;
+  if (!finite(min, max)) return "slider needs MIN and MAX numbers after its name";
+  if (min! >= max!) return "slider MIN must be less than MAX";
+  const step = a.num("step");
+  return {
+    cmd: "slider",
+    name,
+    label: a.label() ?? raw,
+    min: min!,
+    max: max!,
+    value: a.num("value"),
+    step: step !== undefined && step > 0 ? Math.min(step, max! - min!) : undefined,
+    color: a.color,
+  };
+}
+
+/** Why a `slider` line is not accepted, or null when it is (or is not a slider). */
+export function sliderProblem(line: string): string | null {
+  const tokens = tokenize(line.trim());
+  const head = tokens[0];
+  if (!head || head.t !== "word" || head.v.toLowerCase() !== "slider") return null;
+  const r = readSlider(tokens.slice(1));
+  return typeof r === "string" ? r : null;
+}
 
 function finite(...ns: (number | undefined)[]): boolean {
   return ns.every((n) => n !== undefined && Number.isFinite(n));
@@ -376,8 +420,39 @@ function parseLineUnsafe(raw: string): Command | null {
       return { cmd: "plot", expr, color, from: a.num("from"), to: a.num("to"), dashed, id: ownId };
     }
     case "point": {
-      if (!finite(n[0], n[1])) return null;
-      return { cmd: "point", px: n[0]!, py: n[1]!, label: a.label(), color, id: ownId };
+      // The first two numbers or expressions, in order; a quoted label may follow.
+      const coords: (number | string)[] = [];
+      let strCoords = 0;
+      for (const tok of tokens.slice(1)) {
+        if (coords.length === 2) break;
+        if (tok.t === "num") coords.push(tok.v);
+        else if (tok.t === "str" || (tok.t === "word" && !KNOWN_FLAGS.has(tok.v.toLowerCase()))) {
+          const src = tok.v.trim();
+          if (!src) return null;
+          coords.push(evalConst(src) ?? src);
+          if (tok.t === "str") strCoords++;
+        }
+      }
+      const [px, py] = coords;
+      if (px === undefined || py === undefined || (typeof px === "number" && !Number.isFinite(px)) || (typeof py === "number" && !Number.isFinite(py))) return null;
+      const lbl = a.opt("label") ?? a.strs[strCoords];
+      const snap = a.num("snap");
+      const on = a.opt("on");
+      return {
+        cmd: "point",
+        px,
+        py,
+        label: lbl === undefined ? undefined : unescapeText(lbl),
+        color,
+        drag: a.flag("drag") || a.flag("draggable") || on !== undefined,
+        snap: snap !== undefined && snap > 0 ? snap : undefined,
+        on,
+        id: ownId,
+      };
+    }
+    case "slider": {
+      const r = readSlider(tokens.slice(1));
+      return typeof r === "string" ? null : r;
     }
     case "highlight":
     case "erase":

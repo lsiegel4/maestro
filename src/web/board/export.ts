@@ -15,7 +15,11 @@ export interface ExportInput {
   palette: Palette;
   slate: string;
   scale?: number;
+  /** One line under the board, e.g. the slider values ("a = 1.5, b = 0"). */
+  footer?: string;
 }
+
+const FOOTER_H = 40;
 
 const GREEK: Record<string, string> = {
   alpha: "α", beta: "β", gamma: "γ", delta: "δ", epsilon: "ε", varepsilon: "ε", zeta: "ζ", eta: "η", theta: "θ", vartheta: "ϑ",
@@ -80,8 +84,9 @@ async function fontsReady(sizes: number[]) {
 export async function renderPNG(input: ExportInput): Promise<string> {
   const scale = input.scale ?? 2;
   const canvas = document.createElement("canvas");
+  const footerH = input.footer ? FOOTER_H : 0;
   canvas.width = BOARD_W * scale;
-  canvas.height = BOARD_H * scale;
+  canvas.height = (BOARD_H + footerH) * scale;
   const ctx = canvas.getContext("2d");
   if (!ctx) return "";
 
@@ -92,7 +97,12 @@ export async function renderPNG(input: ExportInput): Promise<string> {
 
   ctx.scale(scale, scale);
   ctx.fillStyle = input.slate;
-  ctx.fillRect(0, 0, BOARD_W, BOARD_H);
+  ctx.fillRect(0, 0, BOARD_W, BOARD_H + footerH);
+  // The board area only: nothing drawn spills into the footer.
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(0, 0, BOARD_W, BOARD_H);
+  ctx.clip();
 
   const patterns = new Map<ChalkColor, CanvasPattern | string>();
   const paint = (c: ChalkColor): CanvasPattern | string => {
@@ -155,6 +165,18 @@ export async function renderPNG(input: ExportInput): Promise<string> {
     ctx.fillStyle = paint("yellow");
     for (const d of input.ink) ctx.fill(new Path2D(d));
     ctx.restore();
+  }
+  ctx.restore();
+
+  if (input.footer) {
+    ctx.fillStyle = "rgba(0, 0, 0, 0.16)";
+    ctx.fillRect(0, BOARD_H, BOARD_W, footerH);
+    ctx.fillStyle = input.palette.white;
+    ctx.globalAlpha = 0.9;
+    ctx.font = `${HAND_WEIGHT} 19px ${HAND_FONT}`;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "middle";
+    ctx.fillText(input.footer, 18, BOARD_H + footerH / 2, BOARD_W - 36);
   }
   return canvas.toDataURL("image/png");
 }

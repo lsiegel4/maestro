@@ -57,6 +57,23 @@ arrow 700 300 700 175 color=green label="new middle: 23"
 text 140 400 "4 → 2 → 1: about log₂ n looks" color=green
 eq 140 480 "\\lceil \\log_2 8 \\rceil = 3" color=yellow`;
 
+const SLIDERS = `axes 80 60 560 460 -4 4 -2 8 xlabel="x" ylabel="y" grid
+slider a -2 3 value=1 step=0.1 label="a" color=yellow
+slider b -3 3 value=0 step=0.5 color=blue
+plot "a x^2 + b" color=yellow
+point 0 "b" label="vertex (0, {b})" color=blue
+text 700 120 "y = a x² + b" color=yellow size=lg
+text 700 200 "a = {a}, b = {b}" color=dim
+text 700 280 "What does a do\\nwhen it is negative?" color=white`;
+
+const TANGENT = `axes 80 60 560 460 -3 3 -1 9 xlabel="x" ylabel="y" grid
+plot "x^2" color=yellow
+point 1 1 #P drag on="x^2" color=pink
+plot "2P.x(x - P.x) + P.x^2" color=blue dashed
+text 700 120 "slope at P: {2p.x}" color=pink size=lg
+text 700 200 "tangent to y = x²" color=blue
+text 700 280 "Drag P along the curve." color=dim`;
+
 function useStream(text: string, run: number, ms = 120) {
   const lines = text.split("\n");
   const [n, setN] = useState(0);
@@ -73,13 +90,20 @@ function useStream(text: string, run: number, ms = 120) {
   return { source: lines.slice(0, n).join("\n"), live: n < lines.length };
 }
 
-function Demo({ name, text, mode = "board", ink = false }: { name: string; text: string; mode?: "board" | "explainer"; ink?: boolean }) {
+function Demo({ name, text, mode = "board", ink = false, fill = false }: { name: string; text: string; mode?: "board" | "explainer"; ink?: boolean; fill?: boolean }) {
   const [run, setRun] = useState(0);
   const [stat, setStat] = useState(false);
   const { source, live } = useStream(text, run);
   const ref = useRef<BoardHandle>(null);
   const [png, setPng] = useState("");
   const [hasInk, setHasInk] = useState(false);
+  const [inking, setInking] = useState(ink);
+  const [explored, setExplored] = useState("");
+  const board = stat ? (
+    <Board key={`s${run}`} source={text} live={false} mode={mode} title={name} onInteract={setExplored} fill={fill} />
+  ) : (
+    <Board key={run} ref={ref} source={source} live={live} mode={mode} title={name} inkEnabled={inking} onInkChange={setHasInk} onInteract={setExplored} fill={fill} />
+  );
   return (
     <section className="demo">
       <header>
@@ -87,13 +111,13 @@ function Demo({ name, text, mode = "board", ink = false }: { name: string; text:
         <button onClick={() => (setStat(false), setRun((r) => r + 1))}>Stream again</button>
         <button onClick={() => (setStat(true), setRun((r) => r + 1))}>Reopen (not live)</button>
       </header>
-      {stat ? (
-        <Board key={`s${run}`} source={text} live={false} mode={mode} title={name} />
-      ) : (
-        <Board key={run} ref={ref} source={source} live={live} mode={mode} title={name} inkEnabled={ink} onInkChange={setHasInk} />
-      )}
+      {fill ? <div className="fill">{board}</div> : board}
+      {explored && <p className="row">onInteract: {explored}</p>}
       {ink && (
         <div className="row">
+          <button onClick={() => setInking(!inking)} aria-pressed={inking}>
+            {inking ? "Ink on" : "Ink off"}
+          </button>
           <button onClick={async () => setPng((await ref.current?.exportPNG()) ?? "")}>Export PNG</button>
           <button onClick={() => ref.current?.clearInk()} disabled={!hasInk}>
             Clear ink
@@ -114,6 +138,9 @@ function App() {
       <Demo name="Parabola and friends" text={PLOT} />
       <Demo name="What photosynthesis needs" text={CONCEPT} />
       <Demo name="Binary search" text={EXPLAINER} mode="explainer" />
+      <Demo name="Stretch and shift a parabola" text={SLIDERS} ink />
+      <Demo name="Tangent to y = x²" text={TANGENT} ink />
+      <Demo name="Tangent, side panel (fill)" text={TANGENT} fill />
       <Demo name="Sketch on it" text={FREE_BODY} ink />
     </main>
   );
@@ -128,6 +155,7 @@ h1 { font-size: var(--text-xl); margin: 0 0 24px; }
 .row { margin: 10px 0 0; color: var(--ink-2); font-size: var(--text-sm); }
 .demo h2 { font-size: var(--text-lg); margin: 0 auto 0 0; }
 button { border: 1px solid var(--rule); background: var(--paper-2); border-radius: var(--r-sm); padding: 4px 10px; cursor: pointer; font-size: var(--text-sm); }
+.fill { height: 420px; }
 .png { width: 100%; margin-top: 12px; border-radius: var(--r-md); border: 1px solid var(--rule); }
 `;
 document.head.append(css);

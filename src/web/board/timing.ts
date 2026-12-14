@@ -48,6 +48,7 @@ export function actionTiming(a: Action): { dur: number; gap: number } {
     case "wait":
       return { dur: 0, gap: a.seconds * 1000 };
     case "step":
+    case "slider":
       return { dur: 0, gap: 0 };
   }
 }

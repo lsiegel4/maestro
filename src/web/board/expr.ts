@@ -1,8 +1,11 @@
-// Small, safe math expression compiler for `plot` (recursive descent, no eval).
+// Small, safe math expression compiler (recursive descent, no eval). Used by `plot`, board
+// sliders and draggable points, and answer checking.
 // Supports + - * / ^, unary minus, implicit multiplication (2x, 2(x+1), (x+1)(x-1), 2pi x),
-// |x|, functions and the constants pi, e, tau. The only variable is x.
+// |x|, functions and the constants pi, e, tau. Variables are named by the caller
+// (lowercase; may contain dots, like `p.x`); `compileExpr` uses just x.
 
-type Fn = (x: number) => number;
+type Env = ArrayLike<number>;
+type Fn = (env: Env) => number;
 
 const FUNCS: Record<string, (v: number) => number> = {
   sin: Math.sin,
@@ -36,19 +39,32 @@ const FUNCS: Record<string, (v: number) => number> = {
 
 const CONSTS: Record<string, number> = { pi: Math.PI, e: Math.E, tau: 2 * Math.PI };
 
-// Longest names first so `asin` wins over `sin`, `exp` over `e`.
-const NAMES = [...Object.keys(FUNCS), ...Object.keys(CONSTS), "x"].sort((a, b) => b.length - a.length);
+type Name = { n: string; kind: "var"; i: number } | { n: string; kind: "fn" } | { n: string; kind: "const" };
+
+const BUILTIN_NAMES: Name[] = [
+  ...Object.keys(FUNCS).map((n): Name => ({ n, kind: "fn" })),
+  ...Object.keys(CONSTS).map((n): Name => ({ n, kind: "const" })),
+];
+
+/** Longest names first so `asin` wins over `sin`, `exp` over `e`; a variable wins a tie. */
+function namesFor(vars: readonly string[]): Name[] {
+  return [...vars.map((n, i): Name => ({ n, kind: "var", i })), ...BUILTIN_NAMES].sort((a, b) => b.n.length - a.n.length);
+}
 
 type Tok =
   | { k: "num"; v: number }
   | { k: "fn"; v: string }
   | { k: "const"; v: number }
-  | { k: "x" }
+  | { k: "var"; i: number }
   | { k: "op"; v: string };
 
 class ExprError extends Error {}
 
-function lex(src: string): Tok[] {
+/** Tokenizes `src`. With `unknown`, names it does not know are collected there instead of
+ *  throwing (for lint messages). */
+function lex(src: string, vars: readonly string[], unknown?: string[]): Tok[] {
+  const names = namesFor(vars);
+  const dotted = names.filter((n) => n.kind === "var" && n.n.includes("."));
   const s = src
     .replace(/\*\*/g, "^")
     .replace(/[−–]/g, "-")
@@ -69,7 +85,11 @@ function lex(src: string): Tok[] {
     }
     if (/[0-9.]/.test(c)) {
       const m = /^(\d+\.?\d*|\.\d+)(e[-+]?\d+)?/.exec(s.slice(i));
-      if (!m) throw new ExprError("bad number");
+      if (!m) {
+        if (!unknown) throw new ExprError("bad number");
+        i++;
+        continue;
+      }
       // Do not swallow `e` as an exponent when it is really Euler's number (`2e` or `2ex`).
       let text = m[0];
       if (m[2] === undefined || !/^e[-+]?\d/.test(m[2])) text = m[1]!;
@@ -78,6 +98,13 @@ function lex(src: string): Tok[] {
       continue;
     }
     if (/[a-z]/.test(c)) {
+      // Dotted variables (`p.x`) are matched whole before splitting letter runs.
+      const d = dotted.find((n) => s.startsWith(n.n, i));
+      if (d && d.kind === "var") {
+        out.push({ k: "var", i: d.i });
+        i += d.n.length;
+        continue;
+      }
       let j = i;
       while (j < s.length && /[a-z0-9_]/.test(s[j]!)) j++;
       const word = s.slice(i, j);
@@ -85,7 +112,7 @@ function lex(src: string): Tok[] {
       let pos = 0;
       while (pos < word.length) {
         const rest = word.slice(pos);
-        const name = NAMES.find((n) => rest.startsWith(n));
+        const name = names.find((n) => rest.startsWith(n.n));
         if (!name) {
           // Trailing digits after a name (`x2`) multiply: treat as a number.
           const d = /^\d+(\.\d+)?/.exec(rest);
@@ -94,12 +121,17 @@ function lex(src: string): Tok[] {
             pos += d[0].length;
             continue;
           }
-          throw new ExprError(`unknown name ${rest}`);
+          if (!unknown) throw new ExprError(`unknown name ${rest}`);
+          // Report the rest of the run (and a dotted suffix, as in `q.x`) as one name.
+          const dot = /^\.[a-z_][a-z0-9_]*/.exec(s.slice(j));
+          unknown.push(rest + (dot ? dot[0] : ""));
+          if (dot) j += dot[0].length;
+          break;
         }
-        if (name === "x") out.push({ k: "x" });
-        else if (name in CONSTS) out.push({ k: "const", v: CONSTS[name]! });
-        else out.push({ k: "fn", v: name });
-        pos += name.length;
+        if (name.kind === "var") out.push({ k: "var", i: name.i });
+        else if (name.kind === "const") out.push({ k: "const", v: CONSTS[name.n]! });
+        else out.push({ k: "fn", v: name.n });
+        pos += name.n.length;
       }
       i = j;
       continue;
@@ -145,12 +177,12 @@ class Parser {
         this.i++;
         const l = left;
         const r = this.term();
-        left = (x) => l(x) + r(x);
+        left = (e) => l(e) + r(e);
       } else if (this.isOp("-")) {
         this.i++;
         const l = left;
         const r = this.term();
-        left = (x) => l(x) - r(x);
+        left = (e) => l(e) - r(e);
       } else return left;
     }
   }
@@ -170,16 +202,16 @@ class Parser {
         this.i++;
         const l = left;
         const r = this.unary();
-        left = (x) => l(x) * r(x);
+        left = (e) => l(e) * r(e);
       } else if (this.isOp("/")) {
         this.i++;
         const l = left;
         const r = this.unary();
-        left = (x) => l(x) / r(x);
+        left = (e) => l(e) / r(e);
       } else if (this.startsFactor()) {
         const l = left;
         const r = this.power();
-        left = (x) => l(x) * r(x);
+        left = (e) => l(e) * r(e);
       } else return left;
     }
   }
@@ -188,7 +220,7 @@ class Parser {
     if (this.isOp("-")) {
       this.i++;
       const f = this.unary();
-      return (x) => -f(x);
+      return (e) => -f(e);
     }
     if (this.isOp("+")) {
       this.i++;
@@ -202,7 +234,7 @@ class Parser {
     if (this.isOp("^")) {
       this.i++;
       const exp = this.unary(); // right-associative, allows 2^-x
-      return (x) => Math.pow(base(x), exp(x));
+      return (e) => Math.pow(base(e), exp(e));
     }
     return base;
   }
@@ -220,8 +252,10 @@ class Parser {
         const v = t.v;
         return () => v;
       }
-      case "x":
-        return (x) => x;
+      case "var": {
+        const i = t.i;
+        return (e) => e[i]!;
+      }
       case "fn": {
         const fn = FUNCS[t.v]!;
         // `sin(x)`, or `sin x` / `sin 2x` without parentheses (binds a power: sin x^2 = sin(x^2)).
@@ -235,19 +269,19 @@ class Parser {
             this.i++;
             const exp = this.unary();
             const a = arg;
-            return (x) => Math.pow(fn(a(x)), exp(x));
+            return (e) => Math.pow(fn(a(e)), exp(e));
           }
         } else {
           arg = this.power();
           // Allow `sin 2x`: absorb a directly following implicit factor.
-          while (this.peek()?.k === "x" || this.peek()?.k === "const") {
+          while (this.peek()?.k === "var" || this.peek()?.k === "const") {
             const l = arg;
             const r = this.power();
-            arg = (x) => l(x) * r(x);
+            arg = (e) => l(e) * r(e);
           }
         }
         const a = arg;
-        return (x) => fn(a(x));
+        return (e) => fn(a(e));
       }
       case "op": {
         if (t.v === "(") {
@@ -260,7 +294,7 @@ class Parser {
           const inner = this.expr();
           this.absDepth--;
           this.expect("|");
-          return (x) => Math.abs(inner(x));
+          return (e) => Math.abs(inner(e));
         }
         throw new ExprError(`unexpected ${t.v}`);
       }
@@ -269,14 +303,16 @@ class Parser {
 }
 
 /** Strips `y =` / `f(x) =` prefixes that models sometimes include. */
-function stripLhs(src: string): string {
+export function stripLhs(src: string): string {
   return src.replace(/^\s*(y|f\s*\(\s*x\s*\)|[a-z]\s*\(\s*x\s*\))\s*=/i, "");
 }
 
-/** Compiles an expression in x. Returns null if it does not parse. Never throws. */
-export function compileExpr(src: string): ((x: number) => number) | null {
+/** Compiles an expression over `vars` (lowercase names). Returns null if it does not parse,
+ *  or uses a name it doesn't know. Never throws. The result takes the variables' values in
+ *  the same order as `vars`. */
+export function compileExprIn(src: string, vars: readonly string[]): ((values: ArrayLike<number>) => number) | null {
   try {
-    const toks = lex(stripLhs(src));
+    const toks = lex(src, vars);
     if (toks.length === 0) return null;
     return new Parser(toks).parse();
   } catch {
@@ -284,14 +320,43 @@ export function compileExpr(src: string): ((x: number) => number) | null {
   }
 }
 
-/** Evaluates a constant expression (`pi`, `-2pi`, `3/4`). Null if invalid or it uses x. */
+/** Compiles an expression in x (for `plot`). Returns null if it does not parse. Never throws. */
+export function compileExpr(src: string): ((x: number) => number) | null {
+  const f = compileExprIn(stripLhs(src), ["x"]);
+  if (!f) return null;
+  const env = [0];
+  return (x) => {
+    env[0] = x;
+    return f(env);
+  };
+}
+
+/** Evaluates a constant expression (`pi`, `-2pi`, `3/4`). Null if invalid or it uses a variable. */
 export function evalConst(src: string): number | null {
+  const f = compileExprIn(src, []);
+  if (!f) return null;
+  const v = f([]);
+  return Number.isFinite(v) ? v : null;
+}
+
+/** The names from `vars` that `src` uses, in `vars` order. Null if `src` does not lex. */
+export function exprVars(src: string, vars: readonly string[]): string[] | null {
   try {
-    const toks = lex(src);
-    if (toks.length === 0 || toks.some((t) => t.k === "x")) return null;
-    const v = new Parser(toks).parse()(0);
-    return Number.isFinite(v) ? v : null;
+    const used = new Set<number>();
+    for (const t of lex(src, vars)) if (t.k === "var") used.add(t.i);
+    return vars.filter((_, i) => used.has(i));
   } catch {
     return null;
   }
+}
+
+/** Names in `src` that are neither in `vars` nor built in (`b` in "a x + b" when only a is known). */
+export function unknownNames(src: string, vars: readonly string[]): string[] {
+  const out: string[] = [];
+  try {
+    lex(src, vars, out);
+  } catch {
+    /* other syntax errors are not about names */
+  }
+  return [...new Set(out)];
 }

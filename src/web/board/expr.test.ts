@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileExpr, evalConst } from "./expr";
+import { compileExpr, compileExprIn, evalConst, exprVars, unknownNames } from "./expr";
 
 const at = (src: string, x: number) => compileExpr(src)!(x);
 
@@ -57,5 +57,44 @@ describe("evalConst", () => {
     expect(evalConst("3/4")).toBe(0.75);
     expect(evalConst("x")).toBeNull();
     expect(evalConst("dashed")).toBeNull();
+  });
+});
+
+describe("compileExprIn (named variables)", () => {
+  it("evaluates several variables, with implicit multiplication", () => {
+    const f = compileExprIn("a x^2 + b", ["x", "a", "b"])!;
+    expect(f([2, 3, 1])).toBe(13);
+    expect(compileExprIn("2(x+1)", ["x"])!([4])).toBe(10);
+    expect(compileExprIn("ab", ["a", "b"])!([2, 5])).toBe(10);
+  });
+
+  it("reads dotted names whole", () => {
+    const f = compileExprIn("2p.x(x - p.x) + p.y", ["x", "p.x", "p.y"])!;
+    expect(f([3, 1, 1])).toBe(5);
+  });
+
+  it("lets a variable shadow a constant of the same name", () => {
+    expect(compileExprIn("e + 1", ["e"])!([4])).toBe(5);
+    expect(compileExprIn("e", [])!([])).toBeCloseTo(Math.E);
+  });
+
+  it("rejects unknown names instead of guessing", () => {
+    expect(compileExprIn("x + y", ["x"])).toBeNull();
+    expect(compileExprIn("", ["x"])).toBeNull();
+  });
+});
+
+describe("exprVars / unknownNames", () => {
+  it("lists the variables an expression uses", () => {
+    expect(exprVars("2p.x(x - p.x) + a", ["x", "a", "b", "p.x"])).toEqual(["x", "a", "p.x"]);
+    expect(exprVars("sin(x) + abs(x)", ["x", "a"])).toEqual(["x"]);
+    expect(exprVars("1 +", ["x"])).toEqual([]);
+    expect(exprVars("x ? 1", ["x"])).toBeNull();
+  });
+
+  it("names what is undefined", () => {
+    expect(unknownNames("a x^2 + b", ["x", "a"])).toEqual(["b"]);
+    expect(unknownNames("2q.x + slope", ["x"])).toEqual(["q.x", "slope"]);
+    expect(unknownNames("sin(pi x)", ["x"])).toEqual([]);
   });
 });

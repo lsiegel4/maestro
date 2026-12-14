@@ -18,6 +18,11 @@ export function toScreen(f: Frame, mx: number, my: number): Pt {
   return [f.x + ((mx - f.xmin) / (f.xmax - f.xmin)) * f.w, f.y + f.h - ((my - f.ymin) / (f.ymax - f.ymin)) * f.h];
 }
 
+/** Inverse of toScreen: board units to math coordinates. */
+export function fromScreen(f: Frame, sx: number, sy: number): Pt {
+  return [f.xmin + ((sx - f.x) / f.w) * (f.xmax - f.xmin), f.ymin + ((f.y + f.h - sy) / f.h) * (f.ymax - f.ymin)];
+}
+
 /** Samples y = fn(x) on [from, to] and returns screen-space polylines inside the frame. */
 export function samplePlot(fn: (x: number) => number, frame: Frame, from = frame.xmin, to = frame.xmax, samples?: number): Pt[][] {
   const a = Math.max(Math.min(from, to), frame.xmin);
