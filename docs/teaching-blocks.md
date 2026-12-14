@@ -12,7 +12,7 @@ renderers (`src/web/board`, `src/web/blocks`). Change all three together.
 
 - A block opens with a line that is exactly `<tag attr="value" ...>` and closes with
   a line that is exactly `</tag>`. Leading/trailing whitespace on those lines is ignored.
-- Known tags: `board`, `explainer`, `quiz`, `exercise`, `choices`, `skills`, `remember`.
+- Known tags: `board`, `explainer`, `quiz`, `exercise`, `worked`, `teachback`, `choices`, `skills`, `remember`.
   Anything else is plain text.
 - Text outside blocks is light Markdown: paragraphs, `**bold**`, `*italic*`,
   `` `code` ``, fenced code blocks, `-` lists, inline math `$...$`, display math `$$...$$`.
@@ -55,7 +55,9 @@ text 760 120 "What balances what?" size=lg color=yellow
 | table | `table X Y "h1\|h2\|h3" "a\|b\|c" ...` (first row is the header) |
 | axes | `axes X Y W H XMIN XMAX YMIN YMAX [xlabel="x"] [ylabel="y"] [grid]` (becomes the current plot frame) |
 | plot | `plot "EXPR in x" [color=] [from=A] [to=B]` (on current axes; `sin cos tan exp ln log sqrt abs pi e ^`) |
-| point | `point PX PY [label="..."] [color=]` (math coordinates on current axes) |
+| point | `point PX PY [#id] [label="..."] [color=]` (math coordinates on current axes) |
+| slider | `slider NAME MIN MAX [value=] [step=] [label="..."] [color=]` (interactive, see below) |
+| draggable point | `point PX PY #id drag [snap=] [on="EXPR in x"]` (interactive, see below) |
 | highlight | `highlight #id [color=]` (pulse an element to draw attention) |
 | erase | `erase #id` (fade it out) |
 | move | `move #id DX DY` (animated translate, mostly for explainers) |
@@ -70,6 +72,43 @@ diagram can grow over several turns.
 grouped by `step` lines. The player starts as soon as the first step has streamed,
 shows the caption under the board, and has play/pause, replay and step scrubbing.
 
+**Interactive boards.** Sliders and draggable points define variables that the rest of
+the drawing can use, so it updates as the student moves them.
+
+```
+<board title="Slope along a curve">
+axes 80 60 520 460 -3 3 -1 9 grid
+plot "x^2" color=yellow
+point 1 1 #P on="x^2" color=pink
+plot "2P.x(x - P.x) + P.x^2" color=blue dashed
+text 660 160 "slope at P: {2P.x}" size=lg color=pink
+</board>
+```
+
+- A slider's `NAME` is a lowercase variable (not `x` or a function/constant name).
+  Default value is MIN, default step about a hundredth of the range.
+- A draggable `#P` gives `P.x` and `P.y`. `on=` keeps it on a curve and implies `drag`.
+  Without a `label=` it shows its live coordinates. It needs `axes` first.
+- Variables work in `plot` expressions, in quoted `point` coordinates
+  (`point "a" "a^2"`) and inside `{...}` in `text` and point labels. Braces that don't
+  use a variable stay literal. Declare before use: a line with an unknown variable is skipped.
+- What the student sets goes to the tutor with their next message as a hidden note:
+  `[board] On "title", the student set: a = 1.5, b = 0; P = (2, 4)`.
+
+**Predict first.** Either tag takes `predict="question"` and an optional
+`options="A|B|C"` (2-5 choices; without it the student types a free-text guess). The
+board panel hides the drawing behind the question until the student commits, then
+draws or plays it. The guess is shown under the board ("You predicted: ...") and sent
+to the tutor with the student's next message as a hidden note:
+`[prediction] Before seeing "title", the student predicted: ...`. The gate only
+applies while the board belongs to the latest tutor reply; older boards open normally.
+
+```
+<explainer title="Why the ice lattice is roomy" predict="When water freezes, do its molecules pack closer or spread apart?" options="Closer together|Further apart|About the same">
+step "..."
+</explainer>
+```
+
 ## `<quiz>`
 
 Body is one JSON object. Graded instantly in the browser where possible.
@@ -81,7 +120,8 @@ Body is one JSON object. Graded instantly in the browser where possible.
   {"type":"multi","q":"Which are true?","choices":["A","B","C"],"answer":[0,2]},
   {"type":"cloze","q":"Ice is less ___ than liquid water.","answers":[["dense"]]},
   {"type":"order","q":"Order the steps of freezing","items":["cooling","bonds lock","lattice forms"]},
-  {"type":"short","q":"Explain why lakes freeze top-down.","rubric":"mentions density max at 4°C"}
+  {"type":"short","q":"Explain why lakes freeze top-down.","rubric":"mentions density max at 4°C"},
+  {"type":"expr","q":"Expand $2(x+1)$","answer":"2x+2","vars":["x"]}
 ]}
 </quiz>
 ```
@@ -90,8 +130,11 @@ Body is one JSON object. Graded instantly in the browser where possible.
   blank, `answers[i]` lists accepted answers for blank i (case/space-insensitive).
   `order`: `items` are given in the correct order; the UI shuffles them.
   `short`: free text, graded by the tutor using `rubric` (never shown to the student).
+  `expr`: typed math graded by value (`src/web/blocks/equiv.ts`): `answer` is a string or
+  array, `vars` optional (default: the letters in the answer). `2(x+1)` matches `2x+2`,
+  so ask for a value, not a form. No answer key: sent to the tutor to judge.
 - `explain` is shown only after the student gets it right or misses twice.
-- Instead of a single Check button, mcq/multi/cloze answers are submitted with a
+- Instead of a single Check button, mcq/multi/cloze/expr answers are submitted with a
   confidence tap: "Guess", "Think so" or "Sure". Each attempt in the result carries
   `(guess)`, `(think)` or `(sure)`; confident errors are the most useful signal.
 - When the student submits, the UI sends a compact result message back to the tutor
@@ -113,6 +156,52 @@ Body is one JSON object.
   writing, translation) are a text area sent to the tutor.
 - `tests` compare `call` evaluated in the student's code against `expect` (deep equal).
 - Results go back to the tutor as a compact message, including the student's code.
+
+## `<worked>`
+
+A worked example the student steps through, with steps faded for them to do. Body is
+one JSON object.
+
+```
+<worked title="Solving a two-step equation">
+{"problem":"Solve $2x + 3 = 11$.",
+ "steps":[
+  {"text":"Subtract 3 from both sides.","math":"2x = 8"},
+  {"text":"Divide both sides by 2.","prompt":"x =","answer":"4"},
+  {"math":"x = 4","fade":"text"}
+ ]}
+</worked>
+```
+
+- Fully worked step: `text` (Markdown) and `math` (TeX, display math).
+- Faded result: has `answer` (string, number or array; graded by value like `expr`),
+  optional `prompt` (TeX before the input) and `vars`. Two misses offer "Show this step".
+- Faded move: `"fade":"text"`. The `math` is shown and the student writes the move.
+- The intended use is backward fading: a fully worked example, then the same kind of
+  problem with the last step faded, then more, until the student solves one alone.
+- A block with faded steps sends `[worked result] "title": N of M faded steps done by
+  the student` with each faded step's attempts (see `formatWorkedResult` in
+  `src/web/blocks/format.ts`). A fully worked one sends nothing.
+
+## `<teachback>`
+
+Teach it back: a classmate is stuck and the student explains the idea to them. Body is
+one JSON object (a plain-text body is taken as the prompt).
+
+```
+<teachback to="Sam" title="Why ice floats">
+{"prompt":"Ice floats because it's lighter than water, right? But a big iceberg is heavy... so why doesn't it sink?","points":["floating depends on density, not weight","ice is less dense than water","the hydrogen-bonded lattice is open"]}
+</teachback>
+```
+
+- `to` is the classmate's first name (default "a classmate"); `prompt` is their
+  confusion in their own voice; `points` are what a complete explanation covers and are
+  never shown to the student.
+- The student needs at least 8 words to send. The result goes back as
+  `[teachback] The student explained "title" to Sam.` with the classmate's prompt, the
+  explanation and the points (see `formatTeachBackResult` in `src/web/blocks/teachback.ts`).
+  The tutor answers as the classmate with one naive follow-up at the biggest gap, or
+  confirms and adds a `<remember>` card once every point is covered.
 
 ## `<choices>`
 

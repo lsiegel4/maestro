@@ -8,7 +8,7 @@ export const LEARNING_PREFS = [
   { id: "exercise", label: "Practice problems", tutor: "hands-on exercises (<exercise>)" },
   { id: "choices", label: "Tap to answer", tutor: "one-tap answers (<choices>)" },
   { id: "analogy", label: "Analogies", tutor: "everyday analogies" },
-  { id: "example", label: "Worked examples", tutor: "worked parallel examples" },
+  { id: "example", label: "Worked examples", tutor: "worked examples (<worked>)" },
 ] as const;
 
 export type LearningPref = (typeof LEARNING_PREFS)[number]["id"];

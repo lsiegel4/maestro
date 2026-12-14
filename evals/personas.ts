@@ -79,4 +79,14 @@ export const PERSONAS: Persona[] = [
     shortAnswer: "higher rates lower inflation",
     expectVisual: true,
   },
+  {
+    id: "parabolas",
+    subject: "math-science",
+    opener: "Can you teach me how to solve quadratics and what a, b and c do to the graph?",
+    student: "A 16-year-old who can solve linear equations and plot points but has never completed the square. Follows steps well, struggles to say why a step works. Short replies.",
+    accuracy: 0.6,
+    overconfident: false,
+    shortAnswer: "a makes it wider or thinner",
+    expectVisual: true,
+  },
 ];
