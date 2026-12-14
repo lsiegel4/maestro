@@ -19,7 +19,8 @@ import { ClaudeProcess } from "../src/server/providers/claude-process";
 import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "../src/server/tutor-prompt";
 import { isLearningPref, normalizePrefs } from "../src/shared/prefs";
 import { describeBlanks, describeChoice, describeOrder, formatQuizResult, type QuizRecord } from "../src/web/blocks/format";
-import { parseExercise, parseQuiz, type QuizQuestion } from "../src/web/blocks/parse";
+import { parseExercise, parseQuiz, parseWorked, type QuizQuestion } from "../src/web/blocks/parse";
+import { parseTeachBack } from "../src/web/blocks/teachback";
 import { analyzeTurn, scoreConversation, type ConversationScore, type TurnRecord } from "./checks";
 import { PERSONAS, type Persona } from "./personas";
 
@@ -138,6 +139,13 @@ function describeForStudent(text: string): { view: string; options?: string[] } 
     else if (b.tag === "exercise") {
       const ex = parseExercise(b.body, b.attrs);
       parts.push(`EXERCISE (${ex?.lang ?? "text"}): ${ex?.prompt ?? b.body}\n${ex?.starter ? `Starter:\n${ex.starter}` : ""}`);
+    } else if (b.tag === "worked") {
+      const w = parseWorked(b.body, b.attrs);
+      const steps = w?.steps.map((st, i) => `${i + 1}. ${st.fade === "move" ? "(you say what was done)" : st.text} ${st.fade === "result" ? "-> ?" : st.math}`);
+      parts.push(`WORKED EXAMPLE: ${w?.problem ?? b.body}\n${steps?.join("\n") ?? ""}\nFill in the ? steps.`);
+    } else if (b.tag === "teachback") {
+      const t = parseTeachBack(b.body, b.attrs);
+      parts.push(`YOUR CLASSMATE ${t?.to ?? ""} SAYS: ${t?.prompt ?? b.body}\nExplain it to them in your own words.`);
     }
   }
   const view = parts.filter(Boolean).join("\n\n") + (options ? `\n\nOPTIONS:\n${options.join("\n")}` : "");
@@ -171,6 +179,8 @@ function answerQuiz(questions: QuizQuestion[], p: Persona, seed: number): string
         const order = q.items.map((_, i) => i);
         return { attempts: [{ answer: describeOrder(q.items, right ? order : order.reverse()), correct: right }] };
       }
+      case "expr":
+        return { attempts: [{ answer: JSON.stringify(right ? (q.answers[0] ?? "?") : "dunno"), correct: q.answers.length ? right : null, confidence: conf }] };
     }
   });
   return formatQuizResult(questions, records).text;

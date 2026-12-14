@@ -62,9 +62,13 @@ describe("parseClientMsg", () => {
     // Tool picks come back in list order without repeats.
     expect(parseClientMsg('{"t":"prefs.set","more":["quiz","board","quiz"]}')).toEqual({ ok: true, msg: { t: "prefs.set", more: ["board", "quiz"] } });
     expect(parseClientMsg('{"t":"prefs.set","more":[]}')).toEqual({ ok: true, msg: { t: "prefs.set", more: [] } });
+    // Interface notes ride along in meta; an empty list is dropped.
+    const notes = ["[prediction] Before seeing it, the student predicted: it slows down"];
+    expect(parseClientMsg(JSON.stringify({ t: "message.send", sessionId: "s", text: "ok", meta: { notes } }))).toEqual({ ok: true, msg: { t: "message.send", sessionId: "s", text: "ok", meta: { notes } } });
+    expect(parseClientMsg(JSON.stringify({ t: "message.send", sessionId: "s", text: "ok", meta: { notes: [] } }))).toEqual({ ok: true, msg: { t: "message.send", sessionId: "s", text: "ok", meta: undefined } });
   });
   it("rejects bad input", () => {
-    for (const raw of ["nope", "[]", '{"t":"x"}', '{"t":"session.create","model":"gpt"}', '{"t":"session.update","sessionId":"s","effort":"max"}', '{"t":"message.send","sessionId":"s","text":"  "}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"image":"data:image/svg+xml;base64,AAAA"}}', '{"t":"session.open"}', '{"t":"prefs.set","more":["essay"]}', '{"t":"prefs.set","more":"board"}', '{"t":"prefs.set"}']) {
+    for (const raw of ["nope", "[]", '{"t":"x"}', '{"t":"session.create","model":"gpt"}', '{"t":"session.update","sessionId":"s","effort":"max"}', '{"t":"message.send","sessionId":"s","text":"  "}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"image":"data:image/svg+xml;base64,AAAA"}}', '{"t":"session.open"}', '{"t":"prefs.set","more":["essay"]}', '{"t":"prefs.set","more":"board"}', '{"t":"prefs.set"}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"notes":"one"}}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"notes":[1]}}', JSON.stringify({ t: "message.send", sessionId: "s", text: "x", meta: { notes: Array(9).fill("n") } })]) {
       expect(parseClientMsg(raw).ok).toBe(false);
     }
   });

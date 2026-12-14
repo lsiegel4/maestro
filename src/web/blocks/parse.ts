@@ -1,4 +1,4 @@
-// Tolerant parsing of the JSON bodies the tutor writes inside <quiz> and <exercise>
+// Tolerant parsing of the JSON bodies the tutor writes inside <quiz>, <exercise> and <worked>
 // (docs/teaching-blocks.md). The model is usually right, but not always: it may wrap the
 // JSON in a code fence, leave a trailing comma, put raw newlines in strings, write
 // Python literals, give an answer as the choice text instead of its index, and so on.
@@ -47,7 +47,15 @@ export interface ShortQuestion extends QuestionBase {
   rubric: string;
 }
 
-export type QuizQuestion = McqQuestion | MultiQuestion | ClozeQuestion | OrderQuestion | ShortQuestion;
+export interface ExprQuestion extends QuestionBase {
+  type: "expr";
+  /** Accepted answers (expressions or values). An empty list means no key (sent to the tutor). */
+  answers: string[];
+  /** Variable names (lowercase). Undefined: taken from the letters of each accepted answer. */
+  vars?: string[];
+}
+
+export type QuizQuestion = McqQuestion | MultiQuestion | ClozeQuestion | OrderQuestion | ShortQuestion | ExprQuestion;
 
 export interface Quiz {
   questions: QuizQuestion[];
@@ -72,6 +80,30 @@ export interface Exercise {
   starter: string;
   tests: ExerciseTest[];
   hint: string;
+}
+
+// ---------------------------------------------------------------------------------
+// Worked example model (normalized)
+
+export interface WorkedStep {
+  /** The move, light Markdown. Hidden when fade is "move". */
+  text: string;
+  /** The line the move produces, TeX (display math). Hidden until answered when fade is "result". */
+  math: string;
+  /** "result": the student types the line; "move": the student says what was done; null: fully worked. */
+  fade: "result" | "move" | null;
+  /** Accepted results (fade "result" only). */
+  answers: string[];
+  /** TeX shown before the answer input, like "x =". */
+  prompt: string;
+  /** Variable names (lowercase). Undefined: taken from the letters of each accepted answer. */
+  vars?: string[];
+}
+
+export interface Worked {
+  title: string;
+  problem: string;
+  steps: WorkedStep[];
 }
 
 // ---------------------------------------------------------------------------------
@@ -282,6 +314,27 @@ export function fixLatexEscapes(s: string): string {
 
 const text = (v: unknown) => fixLatexEscapes(str(v)).trim();
 
+const TEX_CTRL: Record<string, string> = { "\f": "\\f", "\b": "\\b", "\t": "\\t", "\n": "\\n", "\r": "\\r" };
+
+/** A TeX string (no $ delimiters): single-backslash escapes undone everywhere, $...$ or \(...\) wrapping dropped. */
+const tex = (v: unknown) =>
+  str(v)
+    .replace(/[\f\b\t\n\r](?=[A-Za-z])/g, (c) => TEX_CTRL[c]!)
+    .trim()
+    .replace(/^(\$\$?|\\[([])\s*([\s\S]*?)\s*(\$\$?|\\[)\]])$/, "$2");
+
+/** Accepted answers: one or a list, numbers allowed. Not split on "|" (that is |x| in math). */
+function answerList(v: unknown): string[] {
+  const list = Array.isArray(v) ? v : v === undefined ? [] : [v];
+  return list.map(tex).filter(Boolean);
+}
+
+function varList(v: unknown): string[] | undefined {
+  const list = Array.isArray(v) ? v.map(str) : typeof v === "string" ? v.split(/[\s,]+/) : [];
+  const out = list.map((x) => x.trim().toLowerCase()).filter((x) => /^[a-z][a-z0-9]*$/.test(x));
+  return out.length ? out : undefined;
+}
+
 // ---------------------------------------------------------------------------------
 // Quiz normalization
 
@@ -321,6 +374,12 @@ const TYPE_ALIASES: Record<string, QuizQuestion["type"]> = {
   open: "short",
   free_text: "short",
   explain: "short",
+  expr: "expr",
+  expression: "expr",
+  math: "expr",
+  formula: "expr",
+  numeric: "expr",
+  number: "expr",
 };
 
 function normType(v: unknown): QuizQuestion["type"] | undefined {
@@ -499,6 +558,11 @@ export function normalizeQuestion(raw: unknown): QuizQuestion | null {
     }
     case "short":
       return { type, q, rubric: text(first(raw, "rubric", "answer", "expected", "model_answer", "sample_answer", "criteria")), explain };
+    case "expr": {
+      const answers = answerList(first(raw, "answers", "answer", "accept", "accepted", "correct", "correct_answer", "correctAnswer", "solution", "key"));
+      const vars = varList(first(raw, "vars", "variables", "var"));
+      return vars ? { type, q, answers, vars, explain } : { type, q, answers, explain };
+    }
   }
 }
 
@@ -594,4 +658,58 @@ export function parseExercise(body: string, attrs: Record<string, string | true>
   const plain = stripFences(body).trim();
   if (!plain || /^[[{]/.test(plain)) return null;
   return normalizeExercise({ prompt: plain }, attrs);
+}
+
+// ---------------------------------------------------------------------------------
+// Worked example normalization
+
+const MOVE_FADES = ["text", "move", "words", "explain", "explanation", "why", "reason", "how"];
+
+/** Plain words in a TeX prompt ("smaller x =") go in \text{}, or TeX runs them together. */
+function keepWords(prompt: string): string {
+  if (/\\(text|mathrm|operatorname)/.test(prompt)) return prompt;
+  return prompt.replace(/(?<![\\a-zA-Z])[a-zA-Z]{3,}(?:[ ,]+[a-zA-Z]{2,})*[ :]*/g, (words) => `\\text{${words}}`);
+}
+
+function normalizeStep(raw: unknown): WorkedStep | null {
+  if (typeof raw === "string") return raw.trim() ? { text: text(raw), math: "", fade: null, answers: [], prompt: "" } : null;
+  if (!isObj(raw)) return null;
+  const stepText = text(first(raw, "text", "move", "explain", "explanation", "description", "action", "do"));
+  let math = tex(first(raw, "math", "tex", "latex", "line", "result", "eq", "equation"));
+  let answers = answerList(first(raw, "answer", "answers", "accept", "accepted", "expected"));
+  const prompt = keepWords(tex(first(raw, "prompt", "lhs", "label")));
+  const vars = varList(first(raw, "vars", "variables", "var"));
+  const f = first(raw, "fade", "faded", "blank", "hide", "hidden");
+  const fadeWord = typeof f === "string" ? f.trim().toLowerCase() : "";
+  let fade: WorkedStep["fade"] = null;
+  if (MOVE_FADES.includes(fadeWord)) fade = "move";
+  else if (answers.length) fade = "result";
+  else if ((f === true || (fadeWord && !["none", "no", "false", "off"].includes(fadeWord))) && math) {
+    // Faded result without an answer: grade against the hidden line (and what follows its last "=").
+    fade = "result";
+    const eq = math.lastIndexOf("=");
+    answers = eq >= 0 && math.slice(eq + 1).trim() ? [math.slice(eq + 1).trim(), math] : [math];
+  }
+  if (fade === "result" && !math) math = [prompt, answers[0]].filter(Boolean).join(" ");
+  if (!stepText && !math) return null;
+  const step: WorkedStep = { text: stepText, math, fade, answers: fade === "result" ? answers : [], prompt: fade === "result" ? prompt : "" };
+  if (vars && fade === "result") step.vars = vars;
+  return step;
+}
+
+/** Normalize an already-parsed value into a worked example, or null when it has no usable step. */
+export function normalizeWorked(raw: unknown, attrs: Record<string, string | true> = {}): Worked | null {
+  if (Array.isArray(raw)) raw = { steps: raw };
+  if (!isObj(raw)) return null;
+  const stepsRaw = first(raw, "steps", "solution", "lines", "work");
+  const steps = (Array.isArray(stepsRaw) ? stepsRaw : []).map(normalizeStep).filter((s): s is WorkedStep => s !== null);
+  if (steps.length === 0) return null;
+  const attrTitle = typeof attrs.title === "string" ? attrs.title.trim() : "";
+  const title = attrTitle || text(first(raw, "title", "name")) || "Worked example";
+  return { title, problem: text(first(raw, "problem", "question", "q", "prompt", "task")), steps };
+}
+
+/** Parse a worked example body. */
+export function parseWorked(body: string, attrs: Record<string, string | true> = {}): Worked | null {
+  return normalizeWorked(parseLooseJson(body), attrs);
 }

@@ -901,6 +901,187 @@
   overflow-wrap: anywhere;
 }
 
+/* --- expression input (expr questions, faded worked steps) --------------------------- */
+
+.mb-input {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin-top: var(--s-3);
+  padding: 7px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-sm);
+  background: var(--paper);
+  color: var(--ink);
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.mb-input::placeholder {
+  color: var(--ink-3);
+}
+
+.mb-input.is-right {
+  border-color: var(--right);
+  background: var(--right-bg);
+}
+
+.mb-input.is-wrong {
+  border-color: var(--wrong);
+  background: var(--wrong-bg);
+  animation: mb-nudge var(--t-med) var(--ease);
+}
+
+.mb-input:disabled {
+  color: var(--ink);
+  opacity: 1;
+}
+
+.mb-reveal-answer {
+  margin-top: var(--s-1) !important;
+  color: var(--ink);
+}
+
+/* --- worked example ------------------------------------------------------------- */
+
+.mb-worked .mb-pos {
+  flex: none;
+  white-space: nowrap;
+}
+
+/* Doubled class: has to beat the transcript's `.msg.tutor ol`. */
+.mb-slip .mb-wk-steps.mb-wk-steps {
+  display: grid;
+  gap: var(--s-3);
+  margin: var(--s-4) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.mb-wk-step {
+  display: flex;
+  gap: var(--s-3);
+  outline: none;
+  animation: mb-rise var(--t-med) var(--ease);
+}
+
+.mb-wk-step:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+  border-radius: 2px;
+}
+
+.mb-details .mb-wk-step {
+  animation: none;
+}
+
+.mb-wk-step-num {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  margin-top: 0.1em;
+  border: 1px solid var(--rule);
+  border-radius: 50%;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+
+.mb-wk-step.is-open > .mb-wk-step-num {
+  border-color: var(--ink-2);
+  color: var(--ink);
+}
+
+.mb-wk-step-body {
+  flex: 1;
+  min-width: 0;
+}
+
+.mb-wk-step-math {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-1);
+}
+
+.mb-wk-step-math > .mb-math-display {
+  min-width: 0;
+}
+
+.mb-wk-step-math .katex-display {
+  margin: 0;
+  text-align: left;
+}
+
+.mb-wk-step-math > .mb-mark {
+  color: var(--right);
+}
+
+.mb-wk-step-math .mb-icon-check {
+  stroke-dasharray: 16;
+  animation: mb-draw var(--t-med) var(--ease) both;
+}
+
+.mb-tag {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  color: var(--ink-3);
+  font-size: var(--text-xs);
+}
+
+.mb-field {
+  display: block;
+}
+
+.mb-wk-step-body > * + .mb-field {
+  margin-top: var(--s-2);
+}
+
+.mb-turn {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  font-weight: 600;
+}
+
+.mb-field > .mb-textarea {
+  margin-top: var(--s-1);
+}
+
+.mb-answer-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-1);
+}
+
+.mb-answer-row > .mb-input {
+  flex: 1;
+  max-width: 18rem;
+  margin-top: 0;
+}
+
+.mb-own {
+  margin-top: var(--s-1) !important;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
+
+.mb-own-label {
+  font-weight: 600;
+}
+
+.mb-wk-step .mb-feedback {
+  margin-top: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+}
+
 /* --- small screens, touch, reduced motion ----------------------------------------- */
 
 @media (max-width: 480px) {

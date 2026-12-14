@@ -445,7 +445,9 @@ export class MaestroService {
     // The student's tool picks ride along only when they changed since this chat last heard them.
     const moreKey = this.more.join(",");
     const note = moreKey !== (this.moreSent.get(sessionId) ?? "") ? preferenceNote(this.more) : "";
-    const sent = note ? (text.trim() ? `${text}\n\n${note}` : note) : text;
+    // Interface notes (a prediction, board settings) and the picks go to the tutor, not the transcript.
+    const extra = [...(meta?.notes ?? []), note].filter(Boolean).join("\n");
+    const sent = extra ? (text.trim() ? `${text}\n\n${extra}` : extra) : text;
 
     let content: UserContent = sent;
     const png = meta?.image ? PNG_DATA_URL.exec(meta.image) : null;

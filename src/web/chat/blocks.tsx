@@ -3,12 +3,15 @@
 
 import { memo, useCallback, useMemo } from "react";
 import type { BlockSegment } from "../../shared/blocks";
+import type { MessageKind } from "../../shared/protocol";
 import { parseRememberCards } from "../../shared/review";
 import { ExerciseBlock } from "../blocks/ExerciseBlock";
 import { QuizBlock } from "../blocks/QuizBlock";
+import { TeachBackBlock } from "../blocks/TeachBackBlock";
+import { WorkedBlock } from "../blocks/WorkedBlock";
 import type { BlockResult } from "../blocks/types";
 import { sendMessage, setSkillsOpen, showBoard } from "../store/actions";
-import { LEVEL_MEANING, parseSkillLines, selectBoards, selectResults } from "../store/derive";
+import { LEVEL_MEANING, parseSkillLines, selectBoards, selectPredictGate, selectResults } from "../store/derive";
 import { useStore, type State } from "../store/store";
 
 // ---------------------------------------------------------------- board chip
@@ -26,6 +29,7 @@ export function BoardChip({ boardKey }: { boardKey: string }) {
     const boards = selectBoards(s);
     return boards[boards.length - 1]?.key === boardKey;
   });
+  const gated = useStore((s) => !!entry && selectPredictGate(s, entry));
   if (!entry) return null;
   return (
     <p className="chip-line">
@@ -37,7 +41,7 @@ export function BoardChip({ boardKey }: { boardKey: string }) {
       >
         <span className="board-chip-swatch" aria-hidden="true" />
         <span className="board-chip-title">{entry.title}</span>
-        {shown && <span className="board-chip-state">{entry.live ? "Drawing" : "On the board"}</span>}
+        {shown && <span className="board-chip-state">{gated ? "Predict first" : entry.live ? "Drawing" : "On the board"}</span>}
       </button>
     </p>
   );
@@ -110,15 +114,25 @@ export function LevelPips({ level }: { level: number }) {
   );
 }
 
-// ---------------------------------------------------------------- quiz / exercise
+// ---------------------------------------------------------------- quiz / exercise / worked / teachback
 
 function sameAttrs(a: Record<string, string | true>, b: Record<string, string | true>): boolean {
   const ka = Object.keys(a);
   return ka.length === Object.keys(b).length && ka.every((k) => a[k] === b[k]);
 }
 
+// One-shot blocks: the student works in them, then the result goes to the tutor once.
+const INTERACTIVE = {
+  quiz: { Block: QuizBlock, result: "quiz-result" },
+  exercise: { Block: ExerciseBlock, result: "exercise-result" },
+  worked: { Block: WorkedBlock, result: "worked-result" },
+  teachback: { Block: TeachBackBlock, result: "teachback-result" },
+} as const satisfies Record<string, { Block: unknown; result: MessageKind }>;
+
+export type InteractiveKind = keyof typeof INTERACTIVE;
+
 interface InteractiveProps {
-  kind: "quiz" | "exercise";
+  kind: InteractiveKind;
   messageId: string;
   seg: BlockSegment;
 }
@@ -132,11 +146,11 @@ export const InteractiveBlock = memo(
     );
     const onSubmit = useCallback(
       (r: BlockResult) => {
-        sendMessage(r.text, { kind: kind === "quiz" ? "quiz-result" : "exercise-result", display: r.display, ref });
+        sendMessage(r.text, { kind: INTERACTIVE[kind].result, display: r.display, ref });
       },
       [kind, ref],
     );
-    const Block = kind === "quiz" ? QuizBlock : ExerciseBlock;
+    const Block = INTERACTIVE[kind].Block;
     return (
       <div className="block-slot" data-kind={kind}>
         <Block body={seg.body} attrs={seg.attrs} closed={seg.closed} truncated={seg.truncated} submittedDisplay={submitted} onSubmit={onSubmit} />

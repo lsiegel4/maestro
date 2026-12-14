@@ -1,9 +1,10 @@
-// Dev-only demo of the quiz and exercise blocks: http://localhost:5317/blocks/demo.html
+// Dev-only demo of the quiz, exercise and worked-example blocks: http://localhost:5317/blocks/demo.html
 import { StrictMode, useEffect, useState, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import "../styles/tokens.css";
 import { QuizBlock } from "./QuizBlock";
 import { ExerciseBlock } from "./ExerciseBlock";
+import { WorkedBlock } from "./WorkedBlock";
 import type { BlockResult } from "./types";
 
 const FULL_QUIZ = JSON.stringify(
@@ -25,6 +26,26 @@ const TOLERANT_QUIZ = '```json\n{"questions":[\n {"q":"Which planet is largest?"
 
 const BROKEN_QUIZ = '{"questions":[{"type":"mcq","q":"Broken because the model forgot to close it';
 const TRUNCATED_QUIZ = '{"questions":[{"type":"mcq","q":"What is 2 + 2?","choices":["3","4","5"],"answer":1},{"type":"cloze","q":"The capital of France is ___.","answers":[["Paris"]]},{"type":"mcq","q":"Cut off he';
+
+const EXPR_QUIZ = JSON.stringify({
+  questions: [
+    { type: "expr", q: "Expand $2(x+1)$.", answer: "2x+2", vars: ["x"], explain: "Multiply each term inside the brackets by 2." },
+    { type: "expr", q: "What is $\\frac{3}{4} - \\frac{1}{4}$?", answer: ["1/2"], explain: "Same denominator: subtract the numerators, then simplify." },
+  ],
+});
+
+const WORKED_FULL = JSON.stringify({
+  problem: "Solve $2x + 3 = 11$.",
+  steps: [
+    { text: "Subtract 3 from both sides to get the $x$ term alone.", math: "2x = 8" },
+    { text: "Divide both sides by 2.", math: "x = 4" },
+    { text: "Check: put $x = 4$ back into the left side.", math: "2(4) + 3 = 11 \\;\\checkmark" },
+  ],
+});
+
+// Same kind of problem, faded: one result to type (try 7/2 or 3.5) and one move to put in words.
+const WORKED_FADED =
+  '{"problem":"Solve $4x - 5 = 9$.",\n"steps":[\n {"text":"Add 5 to both sides.","math":"4x = 14"},\n {"text":"Divide both sides by 4.","math":"x = \\frac{7}{2}","prompt":"x =","answer":["7/2"],},\n {"math":"x = 3.5","fade":"text"}\n]}';
 
 const JS_EXERCISE = JSON.stringify({
   prompt: "Write `isPalindrome(s)` that returns **true** when `s` reads the same backwards, ignoring case and spaces.\nTry an infinite loop to see the timeout.",
@@ -97,6 +118,18 @@ function Demo() {
           <QuizBlock body={TOLERANT_QUIZ} attrs={{}} closed truncated={false} onSubmit={submit("tolerant quiz")} />
         </Section>
 
+        <Section title="Expression answers" note="Graded by value: try 2(x+1), 2 + 2x, or 0.5 for the second.">
+          <QuizBlock body={EXPR_QUIZ} attrs={{}} closed truncated={false} onSubmit={submit("expr quiz")} />
+        </Section>
+
+        <Section title="Worked example, fully worked" note="A stepper: Next step or Enter. Sends nothing.">
+          <WorkedBlock body={WORKED_FULL} attrs={{ title: "Solving a two-step equation" }} closed truncated={false} onSubmit={submit("worked (full)")} />
+        </Section>
+
+        <Section title="Worked example, faded" note="Type the result (7/2, 3.5 or x = 3.5), then say what the last move was.">
+          <WorkedBlock body={WORKED_FADED} attrs={{ title: "Your turn: another two-step equation" }} closed truncated={false} onSubmit={submit("worked (faded)")} />
+        </Section>
+
         <Section title="JavaScript exercise">
           <ExerciseBlock body={JS_EXERCISE} attrs={{ lang: "js", title: "Palindromes" }} closed truncated={false} onSubmit={submit("js exercise")} />
         </Section>
@@ -111,11 +144,13 @@ function Demo() {
 
         <Section title="Still streaming">
           <ExerciseBlock body={'{"prompt":"Write'} attrs={{ lang: "js", title: "Fizzbuzz" }} closed={false} truncated={false} onSubmit={submit("streaming exercise")} />
+          <WorkedBlock body={'{"problem":"Solve'} attrs={{ title: "Solving for x" }} closed={false} truncated={false} onSubmit={submit("streaming worked")} />
         </Section>
 
         <Section title="Already submitted (after a reload)">
           <QuizBlock body={FULL_QUIZ} attrs={{}} closed truncated={false} submittedDisplay="Quiz: 3 of 4 right, 1 answer sent to the tutor" onSubmit={submit("locked quiz")} />
           <ExerciseBlock body={PY_EXERCISE} attrs={{ lang: "python" }} closed truncated={false} submittedDisplay="Exercise: 3 of 3 tests passing" onSubmit={submit("locked exercise")} />
+          <WorkedBlock body={WORKED_FADED} attrs={{}} closed truncated={false} submittedDisplay="Worked example: 2 of 2 steps on my own" onSubmit={submit("locked worked")} />
         </Section>
 
         <Section title="Truncated stream" note="The stream ended mid-quiz: complete questions are kept.">
@@ -125,6 +160,7 @@ function Demo() {
         <Section title="Invalid JSON">
           <QuizBlock body={BROKEN_QUIZ} attrs={{}} closed truncated={false} onSubmit={submit("broken quiz")} />
           <ExerciseBlock body={'{"prompt": "x", "tests": [ {"call": '} attrs={{ lang: "js" }} closed truncated={false} onSubmit={submit("broken exercise")} />
+          <WorkedBlock body={'{"problem":"Solve $x + 1 = 2$.","steps":[{"text":"Subtract'} attrs={{}} closed truncated={false} onSubmit={submit("broken worked")} />
         </Section>
       </main>
 

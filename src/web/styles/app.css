@@ -1083,6 +1083,91 @@
   padding: 0 var(--s-4);
   min-height: 40px;
 }
+/* Predict first: covers the board until the student commits to a guess. */
+.predict-gate {
+  height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: var(--s-3);
+  padding: var(--s-5);
+  color: var(--chalk);
+  animation: fade-in var(--t-med) var(--ease);
+}
+.predict-kicker {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--chalk-yellow);
+}
+.predict-question {
+  margin: 0;
+  max-width: 34ch;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  line-height: 1.35;
+}
+.predict-options,
+.predict-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin-top: var(--s-2);
+}
+.predict-option {
+  min-height: 40px;
+  padding: 6px 16px;
+  border: 1.5px solid rgb(236 234 226 / 0.55);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--chalk);
+  font: inherit;
+  cursor: pointer;
+  transition: background var(--t-fast) var(--ease), border-color var(--t-fast) var(--ease);
+}
+.predict-option:hover:not(:disabled) {
+  background: var(--slate-2);
+  border-color: var(--chalk);
+}
+.predict-option:focus-visible {
+  outline: 2px solid var(--chalk-yellow);
+  outline-offset: 2px;
+}
+.predict-option:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.predict-input {
+  flex: 1 1 14rem;
+  min-height: 40px;
+  padding: 6px 14px;
+  border: 1.5px solid rgb(236 234 226 / 0.55);
+  border-radius: var(--r-md);
+  background: rgb(0 0 0 / 0.15);
+  color: var(--chalk);
+  font: inherit;
+}
+.predict-input::placeholder {
+  color: var(--chalk-dim);
+}
+.predict-input:focus-visible {
+  outline: 2px solid var(--chalk-yellow);
+  outline-offset: 1px;
+}
+.predict-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--chalk-dim);
+}
+.board-prediction {
+  margin: var(--s-2) 0 0;
+  width: 100%;
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
 .board-bar > .text-button {
   white-space: nowrap;
 }
