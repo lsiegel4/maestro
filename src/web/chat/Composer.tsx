@@ -9,6 +9,7 @@ import type { Suggestion } from "../lib/suggest";
 import { dismissNotice, interrupt, retry, sendMessage, updateSettings } from "../store/actions";
 import { selectBusy, selectSettings } from "../store/derive";
 import { useStore } from "../store/store";
+import { AttachButton, AttachmentTray, useAttachments } from "./Attachments";
 import { composerBridge, isEditable } from "./composer-bridge";
 import { CloseIcon, SendIcon, StopIcon } from "./icons";
 import { SettingsPicker, SuggestionLine, useSuggestion } from "./Settings";
@@ -82,13 +83,20 @@ export function Composer() {
   const settings = useStore(useShallow(selectSettings));
   const lastDone = useStore((s) => s.lastDone?.n ?? 0);
   const { suggestion, dismiss } = useSuggestion(probe, settings, MID_SESSION_KINDS);
+  const attach = useAttachments();
+  const canSend = (hasText || attach.items.length > 0) && !attach.reading && connected && !loading;
 
   const submit = () => {
     const el = ref.current;
     if (!el) return;
     const text = el.value.trim();
-    if (!text || busy || !connected || loading) return;
-    if (sendMessage(text)) reset();
+    if ((!text && !attach.items.length) || attach.reading || busy || !connected || loading) return;
+    const meta = attach.toMeta();
+    if (meta === null) return;
+    if (sendMessage(text, meta)) {
+      reset();
+      attach.clear();
+    }
   };
 
   useEffect(
@@ -119,12 +127,15 @@ export function Composer() {
     <div className="composer-wrap">
       <NoticeBar />
       <form
-        className="composer"
+        className={`composer${attach.dragging ? " dropping" : ""}`}
         onSubmit={(e) => {
           e.preventDefault();
           submit();
         }}
+        {...attach.dropProps}
       >
+        <AttachmentTray items={attach.items} onRemove={attach.remove} />
+        <AttachButton onFiles={attach.add} disabled={!connected || loading} />
         <textarea
           ref={ref}
           className="composer-input"
@@ -132,6 +143,7 @@ export function Composer() {
           placeholder={placeholder}
           aria-label="Message Maestro"
           onInput={onInput}
+          onPaste={attach.onPaste}
           onKeyDown={(e) => {
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
               e.preventDefault();
@@ -144,7 +156,7 @@ export function Composer() {
             <StopIcon />
           </button>
         ) : (
-          <button type="submit" className="composer-action" disabled={!hasText || !connected || loading} aria-label="Send" title="Send (Enter)">
+          <button type="submit" className="composer-action" disabled={!canSend} aria-label="Send" title="Send (Enter)">
             <SendIcon />
           </button>
         )}

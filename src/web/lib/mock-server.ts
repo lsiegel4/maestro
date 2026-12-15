@@ -188,7 +188,7 @@ class MockSocket implements SocketLike {
         this.messages[id] = [];
         this.emit({ t: "session.created", session: s, requestId: msg.requestId });
         this.emit({ t: "sessions", sessions: this.sessions });
-        if (msg.firstMessage) this.userTurn(id, msg.firstMessage);
+        if (msg.firstMessage || msg.firstMeta) this.userTurn(id, msg.firstMessage ?? "", msg.firstMeta);
         return;
       }
       case "session.open": {
@@ -216,6 +216,9 @@ class MockSocket implements SocketLike {
         if (this.stream?.sessionId === msg.sessionId) this.finish("interrupted");
         return;
       case "prefs.set":
+        return;
+      case "material.page":
+        console.info(`[mock] page ${msg.page} of ${msg.pages} of ${msg.name}: ${msg.text.length} chars of text, ${Math.round(msg.image.length / 1024)} KB image`);
         return;
       case "turn.retry": {
         const list = this.messages[msg.sessionId];
@@ -256,12 +259,23 @@ class MockSocket implements SocketLike {
       this.emit({ t: "tutor.delta", sessionId, messageId: tutor.id, text: chunk });
       this.stream!.timer = setTimeout(tick, 18 + Math.random() * 30);
     };
-    // Like the real tutor: a short hidden-reasoning pause, then the reply streams.
+    // Like the real tutor: a short hidden-reasoning pause, then the reply streams. With an
+    // attached PDF it first "reads" a page, as the real tutor does with its file tools.
+    const file = meta?.files?.[0];
     this.stream = { sessionId, messageId: tutor.id, timer: setTimeout(() => {
       this.emit({ t: "session.status", sessionId, warm: true, busy: true, thinking: true });
-      this.stream!.timer = setTimeout(() => {
+      const start = () => {
+        this.emit({ t: "session.status", sessionId, warm: true, busy: true });
         this.emit({ t: "message.added", message: { ...tutor } });
         tick();
+      };
+      this.stream!.timer = setTimeout(() => {
+        if (!file) return start();
+        this.emit({ t: "session.status", sessionId, warm: true, busy: true, activity: `Searching ${file.name}` });
+        this.stream!.timer = setTimeout(() => {
+          this.emit({ t: "session.status", sessionId, warm: true, busy: true, activity: `Reading ${file.name}, page ${Math.min(2, file.pages)}` });
+          this.stream!.timer = setTimeout(start, 1200);
+        }, 900);
       }, 1200);
     }, 300) };
   }

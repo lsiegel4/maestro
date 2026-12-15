@@ -2,7 +2,7 @@
 // Streaming deltas are buffered and applied at most once per animation frame, so a fast
 // token stream costs one small render per frame and never competes with typing.
 
-import type { ClientMsg, MessageMeta, ServerMsg } from "../../shared/protocol";
+import type { Attachment, ClientMsg, MessageMeta, ServerMsg } from "../../shared/protocol";
 import { connection } from "../lib/socket";
 import { load, save } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
@@ -100,19 +100,19 @@ function send(msg: ClientMsg): boolean {
 
 // ---------------------------------------------------------------- sessions
 
-export function createSession(firstMessage: string, settings?: Settings): boolean {
+export function createSession(firstMessage: string, settings?: Settings, firstMeta?: MessageMeta): boolean {
   const s = useStore.getState();
   const use = settings ?? s.draft;
   const requestId = crypto.randomUUID();
-  const ok = send({ t: "session.create", model: use.model, effort: use.effort, firstMessage, requestId });
+  const ok = send({ t: "session.create", model: use.model, effort: use.effort, firstMessage, firstMeta, requestId });
   if (!ok) return false;
   useStore.setState({
-    creating: { firstMessage, settings: use, requestId },
+    creating: { firstMessage, settings: use, requestId, firstMeta },
     currentId: null,
     loading: false,
     messageIds: [],
     messages: {},
-    pending: { text: firstMessage },
+    pending: { text: firstMessage, meta: firstMeta },
     notice: null,
     boardPin: null,
     notes: {},
@@ -191,6 +191,17 @@ export function sendMessage(text: string, meta?: MessageMeta): boolean {
   return ok;
 }
 
+/** Sends attached PDFs' pages ahead of the message that names them. Null if not connected. */
+export function uploadFiles(files: { id: string; name: string; pages: { text: string; image: string }[] }[]): Attachment[] | null {
+  for (const f of files) {
+    for (let i = 0; i < f.pages.length; i++) {
+      const p = f.pages[i]!;
+      if (!send({ t: "material.page", materialId: f.id, name: f.name, page: i + 1, pages: f.pages.length, text: p.text, image: p.image })) return null;
+    }
+  }
+  return files.map((f) => ({ id: f.id, name: f.name, pages: f.pages.length }));
+}
+
 /** Lock in the student's prediction for a board; the tutor hears it with their next message. */
 export function predict(boardKey: string, title: string, prediction: string): void {
   const text = prediction.trim();
@@ -213,7 +224,7 @@ export function interrupt(): void {
 
 export function retry(r: Retry): void {
   useStore.setState({ notice: null });
-  if (r.t === "create") createSession(r.firstMessage, r.settings);
+  if (r.t === "create") createSession(r.firstMessage, r.settings, r.firstMeta);
   else if (useStore.getState().currentId === r.sessionId) sendMessage(r.text, r.meta);
 }
 

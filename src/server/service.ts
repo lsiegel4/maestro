@@ -19,7 +19,8 @@ import type { LearningPref } from "../shared/prefs.js";
 import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
 import { gradeCard, newCardState } from "./review.js";
 import { collectHistory, historyNote } from "./history.js";
-import { PNG_DATA_URL } from "./validate.js";
+import { PHOTO_DATA_URL, PNG_DATA_URL } from "./validate.js";
+import { attachMaterial, chatMaterialsDir, describeToolUse, hasMaterials, materialNote, removeChatMaterials, savePage, type ChatMaterial } from "./materials.js";
 import { childEnv, detectClaudeCode, INSTALL_HINT, startLogin, type ClaudeDetection, type LoginHandle } from "./providers/claude-code.js";
 import { ClaudeProcess, type ExitInfo, type UserContent } from "./providers/claude-process.js";
 import { CRASH_MESSAGE, describeFailure, NOT_LOGGED_IN_MESSAGE, type FailureInfo, type StreamEvent, type TurnUsage } from "./providers/claude-stream.js";
@@ -54,6 +55,10 @@ interface Turn {
   usage?: TurnUsage;
   /** The model is reasoning before its first visible text. */
   thinking?: boolean;
+  /** What the tutor is reading right now (shown to the student). */
+  activity?: string;
+  /** A tool ran since the last text: the next text starts a new paragraph. */
+  afterTool?: boolean;
   /** Text received but not yet broadcast (deltas arriving in the same tick are coalesced). */
   pending: string;
   flushQueued: boolean;
@@ -180,6 +185,14 @@ export class MaestroService {
         return this.deleteSession(msg.sessionId);
       case "message.send":
         return this.sendMessage(msg.sessionId, msg.text, msg.meta, reply);
+      case "material.page":
+        try {
+          savePage(msg.materialId, msg.name, msg.page, msg.pages, msg.text, msg.image);
+        } catch (err) {
+          this.log(`[maestro] couldn't save a page of an attached file: ${String((err as Error)?.message ?? err)}`);
+          reply({ t: "error", message: `Couldn't save ${msg.name}. Try attaching it again.` });
+        }
+        return;
       case "turn.interrupt":
         return this.interrupt(msg.sessionId);
       case "turn.retry":
@@ -217,20 +230,23 @@ export class MaestroService {
 
   private emitStatus(sessionId: string): void {
     const rt = this.runtimes.get(sessionId);
-    this.opts.broadcast({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn, thinking: rt?.turn?.thinking });
+    this.opts.broadcast({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn, thinking: rt?.turn?.thinking, activity: rt?.turn?.activity });
   }
 
   // ---- sessions ----
 
   private async createSession(msg: Extract<ClientMsg, { t: "session.create" }>, reply: Reply): Promise<void> {
     const now = Date.now();
-    const first = msg.firstMessage?.trim();
+    const first = msg.firstMessage?.trim() ?? "";
+    const firstMeta = msg.firstMeta;
+    const hasFirst = !!(first || firstMeta?.images?.length || firstMeta?.files?.length);
     const model = msg.model ?? DEFAULT_MODEL;
     const effort = msg.effort ?? DEFAULT_EFFORT;
-    const spare = this.takeSpare(model, effort);
+    // The spare has no file tools; a chat that starts with a PDF needs a process that does.
+    const spare = firstMeta?.files?.length ? undefined : this.takeSpare(model, effort);
     const row: SessionRow = {
       id: randomUUID(),
-      title: first ? makeTitle(first) || DEFAULT_TITLE : DEFAULT_TITLE,
+      title: hasFirst ? makeTitle(first || firstMeta?.files?.[0]?.name || "") || DEFAULT_TITLE : DEFAULT_TITLE,
       provider: "claude-code",
       model,
       effort,
@@ -250,7 +266,7 @@ export class MaestroService {
     this.broadcastSessions();
     // With a first message the tab gets it as message.added. An empty snapshot sent before the
     // message is saved would look to the browser like the message never arrived.
-    if (first) return this.sendMessage(row.id, first, undefined, reply);
+    if (hasFirst) return this.sendMessage(row.id, first, firstMeta, reply);
     reply({ t: "session.state", session: toSummary(row), messages: [] });
     await this.prewarm(row.id);
   }
@@ -266,7 +282,7 @@ export class MaestroService {
     }
     reply({ t: "session.state", session: toSummary(row), messages });
     const rt = this.runtimes.get(sessionId);
-    reply({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn, thinking: rt?.turn?.thinking });
+    reply({ t: "session.status", sessionId, warm: !!rt?.proc?.alive, busy: !!rt?.turn, thinking: rt?.turn?.thinking, activity: rt?.turn?.activity });
     await this.prewarm(sessionId);
   }
 
@@ -297,6 +313,7 @@ export class MaestroService {
     }
     this.moreSent.delete(sessionId);
     this.store.deleteSession(sessionId);
+    removeChatMaterials(sessionId);
     this.broadcastSessions();
     this.opts.broadcast(this.reviewStatus());
   }
@@ -330,11 +347,14 @@ export class MaestroService {
     rt.lastUsed = Date.now();
   }
 
-  /** Returns a live process matching the session's model/effort, spawning one if needed. */
+  /** Returns a live process matching the session's model/effort and file access, spawning one if
+   *  needed. Tools and folders are fixed when the CLI starts, so a chat's first attached file
+   *  swaps its process for one that can read it (resuming the same conversation). */
   private ensureProcess(row: SessionRow): ClaudeProcess {
     const rt = this.runtime(row.id);
     rt.lastUsed = Date.now();
-    if (rt.proc?.alive && rt.proc.model === row.model && rt.proc.effort === row.effort) return rt.proc;
+    const materialsDir = hasMaterials(row.id) ? chatMaterialsDir(row.id) : undefined;
+    if (rt.proc?.alive && rt.proc.model === row.model && rt.proc.effort === row.effort && rt.proc.materialsDir === materialsDir) return rt.proc;
     if (rt.proc?.alive) void rt.proc.stop();
     rt.proc = undefined;
     this.evictFor(row.id);
@@ -348,6 +368,7 @@ export class MaestroService {
       systemPrompt: this.systemPrompt,
       claudeSessionId: row.claudeSessionId,
       resume: row.claudeStarted,
+      materialsDir,
       onEvent: (ev) => this.onEvent(row.id, proc, ev),
       onExit: (info) => this.onExit(row.id, proc, info),
     });
@@ -448,17 +469,31 @@ export class MaestroService {
     // The student's tool picks ride along only when they changed since this chat last heard them.
     const moreKey = this.more.join(",");
     const note = moreKey !== (this.moreSent.get(sessionId) ?? "") ? preferenceNote(this.more) : "";
+    // Attached PDFs move from the upload area into this chat's folder; the tutor gets a note.
+    const attached: ChatMaterial[] = [];
+    for (const f of meta?.files ?? []) {
+      const m = attachMaterial(sessionId, f);
+      if (!m) return reply({ t: "error", message: `Couldn't add ${f.name}: some of its pages didn't arrive. Attach it again.`, sessionId });
+      attached.push(m);
+    }
+
     // A new chat's first message carries what the student learned in earlier chats.
     const firstTurn = this.store.userMessageCount(sessionId) === (opts.reuseUser ? 1 : 0);
     const history = firstTurn ? historyNote(collectHistory(this.store, sessionId), Date.now()) : "";
     // Interface notes (a prediction, board settings), the picks and the history go to the tutor, not the transcript.
-    const extra = [...(meta?.notes ?? []), note, history].filter(Boolean).join("\n");
+    const extra = [...(meta?.notes ?? []), note, history, materialNote(attached)].filter(Boolean).join("\n");
     const sent = extra ? (text.trim() ? `${text}\n\n${extra}` : extra) : text;
 
     let content: UserContent = sent;
+    const images: Exclude<UserContent, string> = [];
+    for (const url of meta?.images ?? []) {
+      const m = PHOTO_DATA_URL.exec(url);
+      if (m) images.push({ type: "image", source: { type: "base64", media_type: m[1] as "image/jpeg" | "image/png" | "image/webp", data: m[2]! } });
+    }
     const png = meta?.image ? PNG_DATA_URL.exec(meta.image) : null;
-    if (png) {
-      content = [{ type: "image", source: { type: "base64", media_type: "image/png", data: png[1]! } }];
+    if (png) images.push({ type: "image", source: { type: "base64", media_type: "image/png", data: png[1]! } });
+    if (images.length) {
+      content = images;
       if (sent.trim()) content.push({ type: "text", text: sent });
     }
 
@@ -467,7 +502,7 @@ export class MaestroService {
       const user: ChatMessage = { id: randomUUID(), sessionId, role: "user", text, status: "done", createdAt: now };
       if (meta) user.meta = meta;
       this.store.saveMessage(user);
-      const title = row.title === DEFAULT_TITLE ? makeTitle(meta?.display ?? text) || undefined : undefined;
+      const title = row.title === DEFAULT_TITLE ? makeTitle(meta?.display ?? (text || meta?.files?.[0]?.name || "")) || undefined : undefined;
       this.store.updateSession(sessionId, { updatedAt: now, title });
       this.opts.broadcast({ t: "message.added", message: user });
       this.broadcastSessions();
@@ -518,16 +553,30 @@ export class MaestroService {
           this.emitStatus(sessionId);
         }
         return;
-      case "text":
+      case "tool":
+        turn.activity = describeToolUse(sessionId, ev.name, ev.input);
+        turn.afterTool = true;
+        this.emitStatus(sessionId);
+        return;
+      case "text": {
         turn.thinking = false;
         turn.firstTokenAt ??= performance.now();
-        turn.tutor.text += ev.text;
-        turn.pending += ev.text;
+        // Text after a tool call is a new message from the model: keep it a separate paragraph.
+        const gap = turn.afterTool && turn.tutor.text.trim() && !turn.tutor.text.endsWith("\n\n") ? "\n\n" : "";
+        turn.afterTool = false;
+        const text = gap + ev.text;
+        turn.tutor.text += text;
+        turn.pending += text;
+        if (turn.activity) {
+          turn.activity = undefined;
+          this.emitStatus(sessionId);
+        }
         if (!turn.flushQueued) {
           turn.flushQueued = true;
           setImmediate(() => this.flush(sessionId, turn));
         }
         return;
+      }
       case "api-error":
         turn.failure.code = ev.code;
         turn.failure.text = ev.text;

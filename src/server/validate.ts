@@ -1,6 +1,6 @@
 // Strict parsing of browser messages: unknown shapes are rejected, meta is whitelisted.
 import { LEARNING_PREFS, isLearningPref, normalizePrefs } from "../shared/prefs.js";
-import { EFFORT_OPTIONS, MODEL_OPTIONS, type ClientMsg, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
+import { EFFORT_OPTIONS, MAX_PDF_PAGES, MAX_PHOTOS, MODEL_OPTIONS, type Attachment, type ClientMsg, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
 
 const MODELS = new Set<string>(MODEL_OPTIONS.map((m) => m.id));
 const EFFORTS = new Set<string>(EFFORT_OPTIONS.map((e) => e.id));
@@ -10,6 +10,14 @@ const MAX_NOTES = 8;
 const MAX_NOTE = 1000;
 const MAX_IMAGE = 8 * 1024 * 1024;
 export const PNG_DATA_URL = /^data:image\/png;base64,([A-Za-z0-9+/]+={0,2})$/;
+/** A photo the student attached: media type and base64 data. */
+export const PHOTO_DATA_URL = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+={0,2})$/;
+const JPEG_DATA_URL = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+const MAX_FILES = 8;
+const MAX_PAGE_TEXT = 30_000;
+const MAX_PAGE_IMAGE = 4 * 1024 * 1024;
+/** Material ids name folders on disk: letters, digits and dashes only. */
+export const MATERIAL_ID = /^[A-Za-z0-9-]{8,64}$/;
 
 type Result = { ok: true; msg: ClientMsg } | { ok: false; error: string };
 
@@ -19,6 +27,9 @@ const optStr = (v: unknown, max: number) => v === undefined || str(v, max);
 const id = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 100;
 const optModel = (v: unknown) => v === undefined || (typeof v === "string" && MODELS.has(v));
 const optEffort = (v: unknown) => v === undefined || (typeof v === "string" && EFFORTS.has(v));
+const pageCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_PDF_PAGES;
+/** Something to send: text, a sketch, photos or a PDF. */
+const hasContent = (text: string, meta?: MessageMeta) => !!(text.trim() || meta?.image || meta?.images?.length || meta?.files?.length);
 
 function parseMeta(v: unknown): MessageMeta | undefined | false {
   if (v === undefined || v === null) return undefined;
@@ -35,6 +46,19 @@ function parseMeta(v: unknown): MessageMeta | undefined | false {
   if (v.image !== undefined) {
     if (!str(v.image, MAX_IMAGE) || !PNG_DATA_URL.test(v.image)) return false;
     meta.image = v.image;
+  }
+  if (v.images !== undefined) {
+    if (!Array.isArray(v.images) || v.images.length > MAX_PHOTOS || !v.images.every((x) => str(x, MAX_IMAGE) && PHOTO_DATA_URL.test(x))) return false;
+    if (v.images.length) meta.images = v.images as string[];
+  }
+  if (v.files !== undefined) {
+    if (!Array.isArray(v.files) || v.files.length > MAX_FILES) return false;
+    const files: Attachment[] = [];
+    for (const f of v.files) {
+      if (!isObj(f) || typeof f.id !== "string" || !MATERIAL_ID.test(f.id) || !str(f.name, 200) || !f.name.trim() || !pageCount(f.pages)) return false;
+      files.push({ id: f.id, name: f.name, pages: f.pages as number });
+    }
+    if (files.length) meta.files = files;
   }
   if (v.ref !== undefined) {
     if (!str(v.ref, 200)) return false;
@@ -61,9 +85,12 @@ export function parseClientMsg(raw: string): Result {
     case "providers.refresh":
     case "provider.login":
       return { ok: true, msg: { t: v.t } };
-    case "session.create":
+    case "session.create": {
       if (!optModel(v.model) || !optEffort(v.effort) || !optStr(v.firstMessage, MAX_TEXT) || !optStr(v.requestId, 100)) return bad;
-      return { ok: true, msg: { t: v.t, model: v.model as ModelId | undefined, effort: v.effort as Effort | undefined, firstMessage: v.firstMessage as string | undefined, requestId: v.requestId as string | undefined } };
+      const firstMeta = parseMeta(v.firstMeta);
+      if (firstMeta === false) return bad;
+      return { ok: true, msg: { t: v.t, model: v.model as ModelId | undefined, effort: v.effort as Effort | undefined, firstMessage: v.firstMessage as string | undefined, firstMeta, requestId: v.requestId as string | undefined } };
+    }
     case "session.open":
     case "session.delete":
     case "turn.interrupt":
@@ -86,9 +113,13 @@ export function parseClientMsg(raw: string): Result {
       if (!id(v.sessionId) || !str(v.text, MAX_TEXT)) return bad;
       const meta = parseMeta(v.meta);
       if (meta === false) return bad;
-      if (!v.text.trim() && !meta?.image) return { ok: false, error: "Message is empty." };
+      if (!hasContent(v.text, meta)) return { ok: false, error: "Message is empty." };
       return { ok: true, msg: { t: v.t, sessionId: v.sessionId, text: v.text, meta } };
     }
+    case "material.page":
+      if (typeof v.materialId !== "string" || !MATERIAL_ID.test(v.materialId) || !str(v.name, 200) || !pageCount(v.pages) || !pageCount(v.page)) return bad;
+      if ((v.page as number) > (v.pages as number) || !str(v.text, MAX_PAGE_TEXT) || !str(v.image, MAX_PAGE_IMAGE) || !JPEG_DATA_URL.test(v.image)) return bad;
+      return { ok: true, msg: { t: v.t, materialId: v.materialId, name: v.name, page: v.page as number, pages: v.pages as number, text: v.text, image: v.image } };
     default:
       return { ok: false, error: `Unknown message type: ${v.t}` };
   }

@@ -90,3 +90,16 @@ export const DownIcon = () => (
     <path d="M10 4.5v11M5.5 11l4.5 4.5 4.5-4.5" />
   </Icon>
 );
+
+export const PaperclipIcon = () => (
+  <Icon>
+    <path d="M15.5 9.5l-5.3 5.3a3.2 3.2 0 01-4.5-4.5l5.8-5.8a2.1 2.1 0 013 3l-5.6 5.6a1 1 0 01-1.5-1.5l5-5" />
+  </Icon>
+);
+
+export const FileIcon = () => (
+  <Icon size={18}>
+    <path d="M11.5 3H6a1.5 1.5 0 00-1.5 1.5v11A1.5 1.5 0 006 17h8a1.5 1.5 0 001.5-1.5V7z" />
+    <path d="M11.5 3v4h4M7.5 11h5M7.5 14h3" />
+  </Icon>
+);

@@ -74,6 +74,8 @@ export interface ClaudeArgsOptions {
   claudeSessionId: string;
   /** Continue an existing CLI conversation (--resume) instead of starting it (--session-id). */
   resume: boolean;
+  /** The chat's folder of student files. When set, the tutor may read and search it, and only it. */
+  materialsDir?: string;
 }
 
 /** Persistent stream-json process, isolated from the user's settings, hooks, plugins, MCP and tools. */
@@ -89,7 +91,11 @@ export function buildClaudeArgs(o: ClaudeArgsOptions): string[] {
     "--system-prompt", o.systemPrompt,
     // Re-render the prompt on every request so resumed sessions pick up prompt updates.
     "--system-prompt-snapshot", "off",
-    "--tools", "",
+    // File tools only for a chat with student files, confined to that chat's folder (and the
+    // empty workspace); anything that would need permission is denied, never asked.
+    ...(o.materialsDir
+      ? ["--tools", "Read,Grep", "--restricted", "--permission-prompts", "none", "--add-dir", o.materialsDir]
+      : ["--tools", ""]),
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--setting-sources", "",

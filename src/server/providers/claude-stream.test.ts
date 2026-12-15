@@ -63,6 +63,15 @@ describe("ClaudeStreamParser", () => {
     expect(evs[0]).toEqual({ kind: "text", text: "Hello there." });
   });
 
+  it("reports tool calls from the full assistant message", () => {
+    const toolMsg = JSON.stringify({
+      type: "assistant",
+      message: { model: "claude-sonnet-5-5", id: "msg_2", role: "assistant", content: [{ type: "tool_use", id: "toolu_9", name: "Read", input: { file_path: "/m/s1/notes/page-04.txt" } }] },
+      parent_tool_use_id: null,
+    });
+    expect(feedAll([toolMsg])).toEqual([{ kind: "tool", name: "Read", input: { file_path: "/m/s1/notes/page-04.txt" } }]);
+  });
+
   it("ignores garbage, non-JSON and nested tool events", () => {
     expect(feedAll(["not json", "{broken", "", L.nested, L.thinkTokens])).toEqual([]);
   });
