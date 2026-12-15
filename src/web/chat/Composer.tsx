@@ -9,7 +9,7 @@ import type { Suggestion } from "../lib/suggest";
 import { dismissNotice, interrupt, retry, sendMessage, updateSettings } from "../store/actions";
 import { selectBusy, selectSettings } from "../store/derive";
 import { useStore } from "../store/store";
-import { AttachButton, AttachmentTray, useAttachments } from "./Attachments";
+import { AttachMenu, AttachmentTray, useAttachments } from "./Attachments";
 import { composerBridge, isEditable } from "./composer-bridge";
 import { CloseIcon, SendIcon, StopIcon } from "./icons";
 import { SettingsPicker, SuggestionLine, useSuggestion } from "./Settings";
@@ -134,8 +134,8 @@ export function Composer() {
         }}
         {...attach.dropProps}
       >
-        <AttachmentTray items={attach.items} onRemove={attach.remove} />
-        <AttachButton onFiles={attach.add} disabled={!connected || loading} />
+        <AttachmentTray attach={attach} />
+        <AttachMenu attach={attach} disabled={!connected || loading} />
         <textarea
           ref={ref}
           className="composer-input"

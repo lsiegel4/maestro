@@ -5,7 +5,7 @@ import { REVIEW_BATCH } from "../../shared/review";
 import type { Suggestion } from "../lib/suggest";
 import { checkReview, createSession, startReview, updateSettings } from "../store/actions";
 import { useStore } from "../store/store";
-import { AttachButton, AttachmentTray, useAttachments } from "./Attachments";
+import { AttachMenu, AttachmentTray, useAttachments } from "./Attachments";
 import { composerBridge } from "./composer-bridge";
 import { NoticeBar, useDraftField } from "./Composer";
 import { Review } from "./Review";
@@ -79,8 +79,8 @@ function StartForm() {
           }}
           {...attach.dropProps}
         >
-          <AttachmentTray items={attach.items} onRemove={attach.remove} />
-          <AttachButton onFiles={attach.add} disabled={!connected} />
+          <AttachmentTray attach={attach} />
+          <AttachMenu attach={attach} disabled={!connected} />
           <textarea
             ref={ref}
             className="start-input"

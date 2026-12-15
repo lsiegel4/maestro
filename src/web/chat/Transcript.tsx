@@ -12,7 +12,7 @@ import { useStore } from "../store/store";
 import { BoardChip, Choices, InteractiveBlock, RememberNote, SkillsNote } from "./blocks";
 import { useStickToBottom } from "./hooks";
 import { pageCount } from "./Attachments";
-import { DownIcon, FileIcon } from "./icons";
+import { DownIcon, FileIcon, FolderIcon } from "./icons";
 
 export const CARET = <span className="caret" aria-hidden="true" />;
 
@@ -196,7 +196,7 @@ const StudentMessage = memo(function StudentMessage({ text, meta }: { text: stri
     );
   }
   const shown = meta?.display ?? text;
-  const attached = !!(meta?.images?.length || meta?.files?.length);
+  const attached = !!(meta?.images?.length || meta?.files?.length || meta?.folders?.length);
   return (
     <div className="msg student">
       {attached && (
@@ -207,6 +207,13 @@ const StudentMessage = memo(function StudentMessage({ text, meta }: { text: stri
               <FileIcon />
               <span className="attach-name">{f.name}</span>
               <span className="attach-meta">{pageCount(f.pages)}</span>
+            </span>
+          ))}
+          {meta?.folders?.map((f) => (
+            <span key={f.path} className="attached-file" title={f.path}>
+              <FolderIcon />
+              <span className="attach-name">{f.name}</span>
+              <span className="attach-meta">Folder</span>
             </span>
           ))}
         </div>

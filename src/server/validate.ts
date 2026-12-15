@@ -1,6 +1,6 @@
 // Strict parsing of browser messages: unknown shapes are rejected, meta is whitelisted.
 import { LEARNING_PREFS, isLearningPref, normalizePrefs } from "../shared/prefs.js";
-import { EFFORT_OPTIONS, MAX_PDF_PAGES, MAX_PHOTOS, MODEL_OPTIONS, type Attachment, type ClientMsg, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
+import { EFFORT_OPTIONS, MAX_FOLDERS, MAX_PDF_PAGES, MAX_PHOTOS, MODEL_OPTIONS, type Attachment, type ClientMsg, type SharedFolder, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
 
 const MODELS = new Set<string>(MODEL_OPTIONS.map((m) => m.id));
 const EFFORTS = new Set<string>(EFFORT_OPTIONS.map((e) => e.id));
@@ -16,6 +16,7 @@ const JPEG_DATA_URL = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 const MAX_FILES = 8;
 const MAX_PAGE_TEXT = 30_000;
 const MAX_PAGE_IMAGE = 4 * 1024 * 1024;
+const MAX_PATH = 1024;
 /** Material ids name folders on disk: letters, digits and dashes only. */
 export const MATERIAL_ID = /^[A-Za-z0-9-]{8,64}$/;
 
@@ -28,8 +29,8 @@ const id = (v: unknown): v is string => typeof v === "string" && v.length > 0 &&
 const optModel = (v: unknown) => v === undefined || (typeof v === "string" && MODELS.has(v));
 const optEffort = (v: unknown) => v === undefined || (typeof v === "string" && EFFORTS.has(v));
 const pageCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_PDF_PAGES;
-/** Something to send: text, a sketch, photos or a PDF. */
-const hasContent = (text: string, meta?: MessageMeta) => !!(text.trim() || meta?.image || meta?.images?.length || meta?.files?.length);
+/** Something to send: text, a sketch, photos, a PDF or a folder. */
+const hasContent = (text: string, meta?: MessageMeta) => !!(text.trim() || meta?.image || meta?.images?.length || meta?.files?.length || meta?.folders?.length);
 
 function parseMeta(v: unknown): MessageMeta | undefined | false {
   if (v === undefined || v === null) return undefined;
@@ -59,6 +60,16 @@ function parseMeta(v: unknown): MessageMeta | undefined | false {
       files.push({ id: f.id, name: f.name, pages: f.pages as number });
     }
     if (files.length) meta.files = files;
+  }
+  if (v.folders !== undefined) {
+    // The server checks each path again before sharing it (see checkFolder).
+    if (!Array.isArray(v.folders) || v.folders.length > MAX_FOLDERS) return false;
+    const folders: SharedFolder[] = [];
+    for (const f of v.folders) {
+      if (!isObj(f) || !str(f.path, MAX_PATH) || !f.path.trim() || !str(f.name, 200) || !f.name.trim()) return false;
+      folders.push({ path: f.path, name: f.name });
+    }
+    if (folders.length) meta.folders = folders;
   }
   if (v.ref !== undefined) {
     if (!str(v.ref, 200)) return false;
@@ -116,6 +127,14 @@ export function parseClientMsg(raw: string): Result {
       if (!hasContent(v.text, meta)) return { ok: false, error: "Message is empty." };
       return { ok: true, msg: { t: v.t, sessionId: v.sessionId, text: v.text, meta } };
     }
+    case "folder.pick":
+      if (!id(v.requestId)) return bad;
+      return { ok: true, msg: { t: v.t, requestId: v.requestId } };
+    case "folder.cancel":
+      return { ok: true, msg: { t: v.t } };
+    case "folder.check":
+      if (!id(v.requestId) || !str(v.path, MAX_PATH)) return bad;
+      return { ok: true, msg: { t: v.t, requestId: v.requestId, path: v.path } };
     case "material.page":
       if (typeof v.materialId !== "string" || !MATERIAL_ID.test(v.materialId) || !str(v.name, 200) || !pageCount(v.pages) || !pageCount(v.page)) return bad;
       if ((v.page as number) > (v.pages as number) || !str(v.text, MAX_PAGE_TEXT) || !str(v.image, MAX_PAGE_IMAGE) || !JPEG_DATA_URL.test(v.image)) return bad;
