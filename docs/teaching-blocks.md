@@ -236,6 +236,24 @@ chats (src/server/history.ts): per topic, the latest levels and notes, plus revi
 the student marked "Forgot" at their latest review. At most 6 topics, most recent first,
 about 1500 characters. Deleting a chat removes it from the history.
 
+## Student files
+
+Students can attach photos and PDFs (attach button, paste, or drag and drop).
+
+- **Photos** are shrunk in the browser (at most 1568 px on the long side, JPEG) and sent
+  with the message as images, up to 4 per message.
+- **PDFs** (up to 50 pages) are read in the browser with PDF.js. Each page's text and a
+  JPEG of the page are uploaded (`material.page`) and stored in that chat's folder,
+  `~/.maestro/materials/<chat id>/<file>/page-01.txt` and `page-01.jpg`. The message
+  carries a hidden note:
+  `[material] The student added notes.pdf (20 pages). Its pages are in …/notes/: …`
+- Only a chat with a PDF gets file tools (`Read`, `Grep`), confined to its own folder
+  (`--restricted --add-dir <folder> --permission-prompts none`). The tutor searches the
+  text and opens only the pages it needs, so the file doesn't ride along in every turn.
+  Tools are fixed when Claude Code starts, so the first PDF in a chat restarts its process
+  (resuming the conversation). While it reads, the student sees "Reading notes.pdf, page 4".
+- Deleting a chat deletes its folder.
+
 ## `<remember>`
 
 Recall cards for spaced review, as `Q:` / `A:` line pairs (a line without a prefix

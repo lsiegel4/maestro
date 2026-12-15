@@ -23,7 +23,7 @@ import type { Settings } from "../lib/suggest";
 
 export type Retry =
   | { t: "send"; sessionId: string; text: string; meta?: MessageMeta }
-  | { t: "create"; firstMessage: string; settings: Settings };
+  | { t: "create"; firstMessage: string; settings: Settings; firstMeta?: MessageMeta };
 
 export interface Notice {
   id: number;
@@ -46,14 +46,14 @@ export interface State {
   sessionsLoaded: boolean;
   currentId: string | null;
   /** session.create was sent; waiting for session.created. */
-  creating: { firstMessage: string; settings: Settings; requestId: string } | null;
+  creating: { firstMessage: string; settings: Settings; requestId: string; firstMeta?: MessageMeta } | null;
   /** session.open was sent; waiting for session.state. */
   loading: boolean;
   messageIds: string[];
   messages: Record<string, ChatMessage>;
   /** Optimistic student message, shown until the server echoes it. */
   pending: Pending | null;
-  status: Record<string, { warm: boolean; busy: boolean; thinking?: boolean }>;
+  status: Record<string, { warm: boolean; busy: boolean; thinking?: boolean; activity?: string }>;
   notice: Notice | null;
   /** Settings for the next new session (start screen). */
   draft: Settings;
@@ -219,7 +219,7 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
     }
 
     case "session.status":
-      return { status: { ...s.status, [msg.sessionId]: { warm: msg.warm, busy: msg.busy, thinking: msg.thinking } } };
+      return { status: { ...s.status, [msg.sessionId]: { warm: msg.warm, busy: msg.busy, thinking: msg.thinking, activity: msg.activity } } };
 
     case "message.added": {
       const m = msg.message;

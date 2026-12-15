@@ -11,7 +11,8 @@ import { segmentsOf, selectAwaitingReply } from "../store/derive";
 import { useStore } from "../store/store";
 import { BoardChip, Choices, InteractiveBlock, RememberNote, SkillsNote } from "./blocks";
 import { useStickToBottom } from "./hooks";
-import { DownIcon } from "./icons";
+import { pageCount } from "./Attachments";
+import { DownIcon, FileIcon } from "./icons";
 
 export const CARET = <span className="caret" aria-hidden="true" />;
 
@@ -77,6 +78,7 @@ function TutorMessage({ m, isLast }: { m: ChatMessage; isLast: boolean }) {
         return <SegmentBlock key={`b${seg.index}`} seg={seg} m={m} isLast={isLast} />;
       })}
       {streaming && lastSeg?.kind === "block" && <p className="caret-line">{CARET}</p>}
+      {streaming && segs.length > 0 && <ActivityLine />}
       {m.status === "error" && <ReplyError error={m.error} canRetry={isLast} />}
       {m.status === "interrupted" && <p className="msg-note">Stopped.</p>}
     </article>
@@ -126,6 +128,7 @@ const WAIT_NOTES = ["Thinking it over", "Planning the next step", "Still thinkin
  */
 function WaitingLine() {
   const thinking = useStore((s) => !!(s.currentId && s.status[s.currentId]?.thinking));
+  const activity = useStore((s) => (s.currentId ? s.status[s.currentId]?.activity : undefined));
   const [stage, setStage] = useState(0);
   useEffect(() => {
     const timers = [setTimeout(() => setStage(1), 2500), setTimeout(() => setStage(2), 8000), setTimeout(() => setStage(3), 20000)];
@@ -135,11 +138,28 @@ function WaitingLine() {
   return (
     <p className="waiting">
       {CARET}
-      {shown > 0 && (
+      {activity ? (
+        <span className="waiting-note" key={activity}>
+          {activity}…
+        </span>
+      ) : shown > 0 && (
         <span className="waiting-note" key={shown}>
           {WAIT_NOTES[shown - 1]}
         </span>
       )}
+    </p>
+  );
+}
+
+/** What the tutor is reading, when it looks something up after it started writing. */
+function ActivityLine() {
+  const activity = useStore((s) => (s.currentId ? s.status[s.currentId]?.activity : undefined));
+  if (!activity) return null;
+  return (
+    <p className="waiting">
+      <span className="waiting-note" key={activity}>
+        {activity}…
+      </span>
     </p>
   );
 }
@@ -175,9 +195,23 @@ const StudentMessage = memo(function StudentMessage({ text, meta }: { text: stri
       </div>
     );
   }
+  const shown = meta?.display ?? text;
+  const attached = !!(meta?.images?.length || meta?.files?.length);
   return (
     <div className="msg student">
-      <p className="bubble">{meta?.display ?? text}</p>
+      {attached && (
+        <div className="attached">
+          {meta?.images?.map((src, i) => <img key={i} className="attached-photo" src={src} alt="Your photo" loading="lazy" decoding="async" />)}
+          {meta?.files?.map((f) => (
+            <span key={f.id} className="attached-file">
+              <FileIcon />
+              <span className="attach-name">{f.name}</span>
+              <span className="attach-meta">{pageCount(f.pages)}</span>
+            </span>
+          ))}
+        </div>
+      )}
+      {(shown || !attached) && <p className="bubble">{shown}</p>}
     </div>
   );
 });

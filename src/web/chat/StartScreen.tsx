@@ -5,6 +5,7 @@ import { REVIEW_BATCH } from "../../shared/review";
 import type { Suggestion } from "../lib/suggest";
 import { checkReview, createSession, startReview, updateSettings } from "../store/actions";
 import { useStore } from "../store/store";
+import { AttachButton, AttachmentTray, useAttachments } from "./Attachments";
 import { composerBridge } from "./composer-bridge";
 import { NoticeBar, useDraftField } from "./Composer";
 import { Review } from "./Review";
@@ -32,6 +33,7 @@ function StartForm() {
   const draft = useStore((s) => s.draft);
   const connected = useStore((s) => s.conn.state === "open");
   const { suggestion, dismiss } = useSuggestion(probe, draft, ALL_KINDS);
+  const attach = useAttachments();
 
   useEffect(() => {
     // Coming back after a failed start: restore what they typed.
@@ -53,10 +55,13 @@ function StartForm() {
     if (connected) checkReview();
   }, [connected]);
 
-  const start = (text: string) => {
+  const start = (text: string, withAttachments = true) => {
     const t = text.trim();
-    if (!t || !connected) return;
-    createSession(t);
+    const attached = withAttachments && attach.items.length > 0;
+    if ((!t && !attached) || !connected || (attached && attach.reading)) return;
+    const meta = attached ? attach.toMeta() : undefined;
+    if (meta === null) return;
+    if (createSession(t, undefined, meta) && attached) attach.clear();
   };
 
   return (
@@ -67,12 +72,15 @@ function StartForm() {
         </h1>
         <NoticeBar />
         <form
-          className="start-field"
+          className={`start-field${attach.dragging ? " dropping" : ""}`}
           onSubmit={(e) => {
             e.preventDefault();
             start(ref.current?.value ?? "");
           }}
+          {...attach.dropProps}
         >
+          <AttachmentTray items={attach.items} onRemove={attach.remove} />
+          <AttachButton onFiles={attach.add} disabled={!connected} />
           <textarea
             ref={ref}
             className="start-input"
@@ -80,6 +88,7 @@ function StartForm() {
             aria-labelledby="start-title"
             placeholder="A topic, a question, or something you're stuck on"
             onInput={onInput}
+            onPaste={attach.onPaste}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                 e.preventDefault();
@@ -87,7 +96,7 @@ function StartForm() {
               }
             }}
           />
-          <button type="submit" className="start-go" disabled={!hasText || !connected} aria-label="Start">
+          <button type="submit" className="start-go" disabled={!(hasText || attach.items.length) || attach.reading || !connected} aria-label="Start">
             <SendIcon />
           </button>
         </form>
@@ -101,7 +110,7 @@ function StartForm() {
         </div>
         <div className="examples" role="group" aria-label="Examples">
           {EXAMPLES.map((ex) => (
-            <button key={ex} type="button" className="example" disabled={!connected} onClick={() => start(ex)}>
+            <button key={ex} type="button" className="example" disabled={!connected} onClick={() => start(ex, false)}>
               {ex}
             </button>
           ))}

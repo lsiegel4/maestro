@@ -8,7 +8,7 @@ export type UserContent =
   | string
   | Array<
       | { type: "text"; text: string }
-      | { type: "image"; source: { type: "base64"; media_type: "image/png"; data: string } }
+      | { type: "image"; source: { type: "base64"; media_type: "image/png" | "image/jpeg" | "image/webp"; data: string } }
     >;
 
 export interface ExitInfo {
@@ -34,6 +34,7 @@ export class ClaudeProcess {
   readonly model: ClaudeArgsOptions["model"];
   readonly effort: ClaudeArgsOptions["effort"];
   readonly resume: boolean;
+  readonly materialsDir: string | undefined;
   private child: ChildProcess;
   private parser = new ClaudeStreamParser();
   private stderrTail = "";
@@ -45,6 +46,7 @@ export class ClaudeProcess {
     this.model = opts.model;
     this.effort = opts.effort;
     this.resume = opts.resume;
+    this.materialsDir = opts.materialsDir;
     this.child = spawn(opts.bin, buildClaudeArgs(opts), {
       cwd: opts.cwd,
       env: opts.env,

@@ -884,6 +884,161 @@
   line-height: 1.4;
 }
 
+/* ---------------------------------------------------------------- attachments */
+
+.composer,
+.start-field {
+  flex-wrap: wrap;
+}
+/* The tray takes its own row; the field shrinks rather than wrapping under the buttons. */
+.composer-input,
+.start-input {
+  flex-basis: 0;
+}
+.composer {
+  padding-left: 6px;
+}
+.start-field {
+  padding-left: 10px;
+}
+.composer.dropping,
+.start-field.dropping {
+  border-style: dashed;
+  border-color: var(--focus);
+  background: var(--paper-2);
+}
+.composer-attach {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.start-field .composer-attach {
+  width: 40px;
+  height: 40px;
+}
+.composer-attach:hover:not(:disabled) {
+  background: var(--paper-2);
+  color: var(--ink);
+}
+.composer-attach:disabled {
+  color: var(--ink-3);
+  cursor: default;
+}
+.attach-tray {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  margin: 4px 0 2px;
+  padding: 0 0 0 4px;
+  list-style: none;
+}
+.attach-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+  font-size: var(--text-sm);
+}
+.attach-item.pdf {
+  padding: 5px 4px 5px 10px;
+}
+.attach-item.photo img {
+  display: block;
+  width: 56px;
+  height: 56px;
+  border-radius: calc(var(--r-md) - 1px);
+  object-fit: cover;
+}
+.attach-name {
+  min-width: 0;
+  max-width: 24ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.attach-meta {
+  color: var(--ink-2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.attach-remove {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--ink-2);
+  cursor: pointer;
+}
+.attach-remove:hover {
+  background: var(--paper-3);
+  color: var(--ink);
+}
+.attach-item.photo .attach-remove {
+  position: absolute;
+  top: -8px;
+  right: -8px;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--ink);
+  color: var(--paper);
+}
+.attach-item.photo .attach-remove:hover {
+  background: var(--ink-2);
+  color: var(--paper);
+}
+.attach-remove .icon {
+  width: 14px;
+  height: 14px;
+}
+
+/* On a sent message */
+.attached {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: flex-end;
+  gap: var(--s-2);
+  max-width: min(85%, 52ch);
+  margin-bottom: 6px;
+}
+.attached-photo {
+  display: block;
+  max-width: 240px;
+  max-height: 200px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper-2);
+  object-fit: contain;
+}
+.attached-file {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  padding: 6px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper-2);
+  font-size: var(--text-sm);
+}
+
 /* ---------------------------------------------------------------- header: skills, connection */
 
 .skills-anchor {

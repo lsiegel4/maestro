@@ -10,6 +10,7 @@ import { dbPath, serverPort, workspaceDir } from "./config.js";
 import { Store } from "./db.js";
 import { createStaticHandler, defaultWebRoot } from "./http.js";
 import { isAllowedHost, isAllowedOrigin } from "./security.js";
+import { clearStaging } from "./materials.js";
 import { MaestroService } from "./service.js";
 import { parseClientMsg } from "./validate.js";
 
@@ -37,6 +38,7 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
     const data = JSON.stringify(msg);
     for (const ws of sockets) if (ws.readyState === WebSocket.OPEN) ws.send(data);
   };
+  clearStaging();
   const service = new MaestroService({ store, workspace: workspaceDir(), broadcast, log });
 
   const server = createServer(createStaticHandler(opts.webRoot ?? defaultWebRoot()));

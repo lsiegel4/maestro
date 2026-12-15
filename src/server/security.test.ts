@@ -46,6 +46,17 @@ describe("Claude command line", () => {
     const resumed = buildClaudeArgs({ model: "sonnet", effort: "high", systemPrompt: "SYS", claudeSessionId: "u-1", resume: true });
     expect(resumed[resumed.indexOf("--resume") + 1]).toBe("u-1");
     expect(resumed).not.toContain("--session-id");
+    expect(args).not.toContain("--add-dir");
+  });
+
+  it("gives a chat with student files read-only tools confined to its folder", () => {
+    const args = buildClaudeArgs({ model: "haiku", effort: "off", systemPrompt: "SYS", claudeSessionId: "u-1", resume: false, materialsDir: "/m/s1" });
+    const flag = (name: string) => args[args.indexOf(name) + 1];
+    expect(flag("--tools")).toBe("Read,Grep");
+    expect(flag("--add-dir")).toBe("/m/s1");
+    expect(flag("--permission-prompts")).toBe("none");
+    expect(args).toContain("--restricted");
+    expect(flag("--setting-sources")).toBe("");
   });
 
   it("drops a parent Claude Code session's env but keeps auth and proxy settings", () => {
@@ -70,6 +81,36 @@ describe("parseClientMsg", () => {
   it("rejects bad input", () => {
     for (const raw of ["nope", "[]", '{"t":"x"}', '{"t":"session.create","model":"gpt"}', '{"t":"session.update","sessionId":"s","effort":"max"}', '{"t":"message.send","sessionId":"s","text":"  "}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"image":"data:image/svg+xml;base64,AAAA"}}', '{"t":"session.open"}', '{"t":"prefs.set","more":["essay"]}', '{"t":"prefs.set","more":"board"}', '{"t":"prefs.set"}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"notes":"one"}}', '{"t":"message.send","sessionId":"s","text":"x","meta":{"notes":[1]}}', JSON.stringify({ t: "message.send", sessionId: "s", text: "x", meta: { notes: Array(9).fill("n") } })]) {
       expect(parseClientMsg(raw).ok).toBe(false);
+    }
+  });
+
+  it("accepts photos, attached PDFs and their pages", () => {
+    const jpeg = "data:image/jpeg;base64,/9j/4AAQ";
+    const file = { id: "0b6f6a52-2d1e-4b7e-9c1a-3e7d2f9c1a00", name: "notes.pdf", pages: 3 };
+    const only = parseClientMsg(JSON.stringify({ t: "message.send", sessionId: "s", text: "", meta: { images: [jpeg], files: [file] } }));
+    expect(only).toEqual({ ok: true, msg: { t: "message.send", sessionId: "s", text: "", meta: { images: [jpeg], files: [file] } } });
+    const page = { t: "material.page", materialId: file.id, name: "notes.pdf", page: 2, pages: 3, text: "Problem 3", image: jpeg };
+    expect(parseClientMsg(JSON.stringify(page))).toEqual({ ok: true, msg: page });
+    const create = parseClientMsg(JSON.stringify({ t: "session.create", firstMessage: "", firstMeta: { files: [file] } }));
+    expect(create.ok && create.msg.t === "session.create" && create.msg.firstMeta).toEqual({ files: [file] });
+  });
+
+  it("rejects bad photos, files and pages", () => {
+    const jpeg = "data:image/jpeg;base64,/9j/4AAQ";
+    const file = { id: "0b6f6a52-2d1e-4b7e", name: "notes.pdf", pages: 3 };
+    const page = { t: "material.page", materialId: file.id, name: "notes.pdf", page: 1, pages: 3, text: "", image: jpeg };
+    for (const v of [
+      { t: "message.send", sessionId: "s", text: "x", meta: { images: ["data:image/gif;base64,R0lG"] } },
+      { t: "message.send", sessionId: "s", text: "x", meta: { images: Array(5).fill(jpeg) } },
+      { t: "message.send", sessionId: "s", text: "x", meta: { files: [{ ...file, id: "../../etc" }] } },
+      { t: "message.send", sessionId: "s", text: "x", meta: { files: [{ ...file, pages: 51 }] } },
+      { t: "message.send", sessionId: "s", text: "x", meta: { files: [{ ...file, name: " " }] } },
+      { ...page, materialId: "../../x/abcdefgh" },
+      { ...page, page: 4 },
+      { ...page, image: "data:image/png;base64,iVBORw0KGgo=" },
+      { ...page, pages: 0 },
+    ]) {
+      expect(parseClientMsg(JSON.stringify(v)).ok).toBe(false);
     }
   });
 });

@@ -44,6 +44,17 @@ export interface SessionSummary {
   updatedAt: number;
 }
 
+/** A PDF the student added to a chat. Its pages are uploaded first, one material.page each. */
+export interface Attachment {
+  id: string;
+  name: string;
+  pages: number;
+}
+
+/** Most pages read from one PDF, and most photos on one message. */
+export const MAX_PDF_PAGES = 50;
+export const MAX_PHOTOS = 4;
+
 export type MessageKind = "quiz-result" | "exercise-result" | "worked-result" | "teachback-result" | "choice" | "sketch";
 
 export interface MessageMeta {
@@ -52,6 +63,10 @@ export interface MessageMeta {
   display?: string;
   /** PNG data URL (student sketch on the board). */
   image?: string;
+  /** Photos the student attached: JPEG/PNG/WebP data URLs, already shrunk in the browser. */
+  images?: string[];
+  /** PDFs the student attached. The tutor reads their pages from the chat's folder. */
+  files?: Attachment[];
   /** For block results: "<tutorMessageId>:<blockIndex>" of the block answered. */
   ref?: string;
   /** Interface notes for the tutor only (a prediction, what the student set on the board).
@@ -85,11 +100,14 @@ export type ClientMsg =
   | { t: "providers.refresh" }
   /** Start Claude Code's own sign-in (opens Anthropic's page in the browser). */
   | { t: "provider.login" }
-  | { t: "session.create"; model?: ModelId; effort?: Effort; firstMessage?: string; /** Echoed in session.created so the requesting tab can tell its session apart. */ requestId?: string }
+  | { t: "session.create"; model?: ModelId; effort?: Effort; firstMessage?: string; firstMeta?: MessageMeta; /** Echoed in session.created so the requesting tab can tell its session apart. */ requestId?: string }
   | { t: "session.open"; sessionId: string }
   | { t: "session.update"; sessionId: string; model?: ModelId; effort?: Effort; title?: string }
   | { t: "session.delete"; sessionId: string }
   | { t: "message.send"; sessionId: string; text: string; meta?: MessageMeta }
+  /** One page of an attached PDF (sent before the message that names it in meta.files).
+   *  text: the page's text layer; image: a JPEG data URL of the rendered page. */
+  | { t: "material.page"; materialId: string; name: string; page: number; pages: number; text: string; image: string }
   | { t: "turn.interrupt"; sessionId: string }
   /** Re-run the last student message after a failed or interrupted reply (replaces that reply). */
   | { t: "turn.retry"; sessionId: string }
@@ -107,7 +125,7 @@ export type ServerMsg =
   | { t: "sessions"; sessions: SessionSummary[] }
   | { t: "session.created"; session: SessionSummary; requestId?: string }
   | { t: "session.state"; session: SessionSummary; messages: ChatMessage[] }
-  | { t: "session.status"; sessionId: string; warm: boolean; busy: boolean; /** The model is reasoning (hidden) before its first visible word. */ thinking?: boolean }
+  | { t: "session.status"; sessionId: string; warm: boolean; busy: boolean; /** The model is reasoning (hidden) before its first visible word. */ thinking?: boolean; /** What the tutor is reading, e.g. "Reading notes.pdf, page 4". */ activity?: string }
   | { t: "message.added"; message: ChatMessage }
   | { t: "message.removed"; sessionId: string; messageId: string }
   | { t: "tutor.delta"; sessionId: string; messageId: string; text: string }

@@ -16,6 +16,8 @@ export type StreamEvent =
   | { kind: "text"; text: string }
   /** The model started a (hidden) thinking block. */
   | { kind: "thinking" }
+  /** The model called a tool (reading the student's files). */
+  | { kind: "tool"; name: string; input: Record<string, unknown> }
   | { kind: "rate-limit"; status: string; resetsAt?: number; limitType?: string }
   /** A synthetic assistant message carrying an error (not logged in, rate limit, bad model...). */
   | { kind: "api-error"; code: string; text: string }
@@ -96,9 +98,15 @@ export class ClaudeStreamParser {
         if (ev.error || msg.model === "<synthetic>") {
           return [{ kind: "api-error", code: typeof ev.error === "string" ? ev.error : "unknown", text }];
         }
+        const out: StreamEvent[] = [];
         // Fallback when the CLI did not stream this message (e.g. non-streaming retry).
-        if (text && msg.id && !this.streamed.has(msg.id)) return [{ kind: "text", text }];
-        return [];
+        if (text && msg.id && !this.streamed.has(msg.id)) out.push({ kind: "text", text });
+        if (Array.isArray(msg.content)) {
+          for (const b of msg.content as Json[]) {
+            if (b?.type === "tool_use" && typeof b.name === "string") out.push({ kind: "tool", name: b.name, input: b.input && typeof b.input === "object" ? b.input : {} });
+          }
+        }
+        return out;
       }
 
       case "rate_limit_event": {

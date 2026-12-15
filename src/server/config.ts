@@ -24,6 +24,12 @@ export function workspaceDir(): string {
   return dir;
 }
 
+/** Files students attach: <root>/<sessionId>/<file>/ per chat, and <root>/.staging/<id>/ while
+ *  pages upload. Outside the workspace, so one chat's tutor can't read another chat's files. */
+export function materialsRoot(): string {
+  return join(maestroHome(), "materials");
+}
+
 export function dbPath(): string {
   mkdirSync(maestroHome(), { recursive: true });
   return join(maestroHome(), "maestro.db");
