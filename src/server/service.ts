@@ -248,9 +248,11 @@ export class MaestroService {
     void this.ensureSpare(model, effort);
     this.opts.broadcast({ t: "session.created", session: toSummary(row), requestId: msg.requestId });
     this.broadcastSessions();
+    // With a first message the tab gets it as message.added. An empty snapshot sent before the
+    // message is saved would look to the browser like the message never arrived.
+    if (first) return this.sendMessage(row.id, first, undefined, reply);
     reply({ t: "session.state", session: toSummary(row), messages: [] });
-    if (first) await this.sendMessage(row.id, first, undefined, reply);
-    else await this.prewarm(row.id);
+    await this.prewarm(row.id);
   }
 
   private async openSession(sessionId: string, reply: Reply): Promise<void> {
