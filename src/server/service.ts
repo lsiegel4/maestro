@@ -18,6 +18,7 @@ import { Store, toSummary, type SessionRow } from "./db.js";
 import type { LearningPref } from "../shared/prefs.js";
 import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
 import { gradeCard, newCardState } from "./review.js";
+import { collectHistory, historyNote } from "./history.js";
 import { PNG_DATA_URL } from "./validate.js";
 import { childEnv, detectClaudeCode, INSTALL_HINT, startLogin, type ClaudeDetection, type LoginHandle } from "./providers/claude-code.js";
 import { ClaudeProcess, type ExitInfo, type UserContent } from "./providers/claude-process.js";
@@ -194,7 +195,7 @@ export class MaestroService {
         const state = this.store.cardState(msg.cardId);
         if (!state) return;
         const next = gradeCard(state, msg.rating, Date.now());
-        this.store.updateCard(msg.cardId, next.state, next.due);
+        this.store.updateCard(msg.cardId, next.state, next.due, msg.rating);
         return this.opts.broadcast(this.reviewStatus());
       }
     }
@@ -445,8 +446,11 @@ export class MaestroService {
     // The student's tool picks ride along only when they changed since this chat last heard them.
     const moreKey = this.more.join(",");
     const note = moreKey !== (this.moreSent.get(sessionId) ?? "") ? preferenceNote(this.more) : "";
-    // Interface notes (a prediction, board settings) and the picks go to the tutor, not the transcript.
-    const extra = [...(meta?.notes ?? []), note].filter(Boolean).join("\n");
+    // A new chat's first message carries what the student learned in earlier chats.
+    const firstTurn = this.store.userMessageCount(sessionId) === (opts.reuseUser ? 1 : 0);
+    const history = firstTurn ? historyNote(collectHistory(this.store, sessionId), Date.now()) : "";
+    // Interface notes (a prediction, board settings), the picks and the history go to the tutor, not the transcript.
+    const extra = [...(meta?.notes ?? []), note, history].filter(Boolean).join("\n");
     const sent = extra ? (text.trim() ? `${text}\n\n${extra}` : extra) : text;
 
     let content: UserContent = sent;

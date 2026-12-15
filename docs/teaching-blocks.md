@@ -218,16 +218,23 @@ No change
 ## `<skills>`
 
 The learner's skill map, levels 0–5 (0 unaware, 1 heard of it, 2 can follow,
-3 can do with help, 4 independent, 5 can teach it). One `Name = level` per line.
-Later blocks update levels by name; a `topic` attribute names the map.
+3 can do with help, 4 independent, 5 can teach it). One `Name = level` per line,
+optionally followed by a note in parentheses about a mistake that keeps coming back.
+Later blocks update a line by name (level and note: a line without a note clears it);
+a `topic` attribute names the map. Notes are for the tutor and aren't shown in the map.
 
 ```
 <skills topic="Buoyancy">
-Density = 2
+Density = 2 (mixes up density and weight)
 Hydrogen bonding = 1
 Archimedes' principle = 0
 </skills>
 ```
+
+The first message of a new chat carries a hidden `[history]` note built from earlier
+chats (src/server/history.ts): per topic, the latest levels and notes, plus review cards
+the student marked "Forgot" at their latest review. At most 6 topics, most recent first,
+about 1500 characters. Deleting a chat removes it from the history.
 
 ## `<remember>`
 

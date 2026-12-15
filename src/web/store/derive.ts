@@ -4,6 +4,7 @@
 
 import { parseSegments, type BlockSegment, type Segment } from "../../shared/blocks";
 import type { ChatMessage } from "../../shared/protocol";
+import { mergeSkillBlocks, type SkillMap } from "../../shared/skills";
 import type { Settings } from "../lib/suggest";
 import type { State } from "./store";
 
@@ -125,46 +126,9 @@ export const selectHasBoard = (s: State) => selectBoards(s).length > 0;
 
 // ---------------------------------------------------------------- skills
 
-export interface Skill {
-  name: string;
-  level: number;
-}
-
-export interface SkillMap {
-  topic: string | null;
-  skills: Skill[];
-}
+export { mergeSkillBlocks, parseSkillLines, type Skill, type SkillMap } from "../../shared/skills";
 
 export const LEVEL_MEANING = ["Unaware", "Heard of it", "Can follow", "Can do with help", "Independent", "Can teach it"] as const;
-
-const SKILL_LINE_RE = /^\s*[-*]?\s*(.+?)\s*[=:]\s*([0-5])(?:\s*\/\s*5)?\s*$/;
-
-export function parseSkillLines(body: string): Skill[] {
-  const out: Skill[] = [];
-  for (const line of body.split("\n")) {
-    const m = SKILL_LINE_RE.exec(line);
-    if (m) out.push({ name: m[1]!, level: Number(m[2]) });
-  }
-  return out;
-}
-
-/** Merge skills blocks in order: later levels win by (case-insensitive) name; first-seen order is kept. */
-export function mergeSkillBlocks(blocks: BlockSegment[]): SkillMap | null {
-  if (blocks.length === 0) return null;
-  let topic: string | null = null;
-  const byName = new Map<string, Skill>();
-  for (const b of blocks) {
-    if (typeof b.attrs.topic === "string" && b.attrs.topic.trim()) topic = b.attrs.topic.trim();
-    for (const sk of parseSkillLines(b.body)) {
-      const k = sk.name.toLowerCase();
-      const existing = byName.get(k);
-      if (existing) byName.set(k, { name: existing.name, level: sk.level });
-      else byName.set(k, sk);
-    }
-  }
-  if (byName.size === 0) return null;
-  return { topic, skills: [...byName.values()] };
-}
 
 const sameSkillMap = (a: SkillMap | null, b: SkillMap | null) =>
   a === b ||
