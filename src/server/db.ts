@@ -123,6 +123,9 @@ export class Store {
     this.db = new DatabaseSync(path);
     this.db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 3000;");
     this.db.exec(SCHEMA);
+    // Added after v1: the student's latest review rating (1 = forgot), for the tutor's summary.
+    const cardCols = this.db.prepare("PRAGMA table_info(cards)").all() as { name: string }[];
+    if (!cardCols.some((c) => c.name === "last_rating")) this.db.exec("ALTER TABLE cards ADD COLUMN last_rating INTEGER");
   }
 
   close(): void {
@@ -206,8 +209,15 @@ export class Store {
     return r?.state;
   }
 
-  updateCard(id: string, state: string, due: number): void {
-    this.db.prepare("UPDATE cards SET state = ?, due = ? WHERE id = ?").run(state, due, id);
+  updateCard(id: string, state: string, due: number, rating?: number): void {
+    this.db.prepare("UPDATE cards SET state = ?, due = ?, last_rating = ? WHERE id = ?").run(state, due, rating ?? null, id);
+  }
+
+  /** Cards the student marked "Forgot" at their latest review, oldest first. */
+  forgottenCards(): { sessionId: string; topic: string; front: string }[] {
+    return this.db
+      .prepare("SELECT session_id AS sessionId, topic, front FROM cards WHERE last_rating = 1 ORDER BY created_at")
+      .all() as unknown as { sessionId: string; topic: string; front: string }[];
   }
 
   reviewCounts(now: number): { due: number; total: number; nextDue: number | null } {
@@ -215,6 +225,18 @@ export class Store {
       .prepare("SELECT COUNT(*) AS total, SUM(due <= ?) AS due, MIN(CASE WHEN due > ? THEN due END) AS next FROM cards")
       .get(now, now) as { total: number; due: number | null; next: number | null };
     return { due: Number(r.due ?? 0), total: Number(r.total), nextDue: r.next == null ? null : Number(r.next) };
+  }
+
+  userMessageCount(sessionId: string): number {
+    const r = this.db.prepare("SELECT COUNT(*) AS n FROM messages WHERE session_id = ? AND role = 'user'").get(sessionId) as { n: number };
+    return Number(r.n);
+  }
+
+  /** Tutor replies that contain a skill map, oldest first. */
+  skillMapTexts(): { sessionId: string; text: string }[] {
+    return this.db
+      .prepare("SELECT session_id AS sessionId, text FROM messages WHERE role = 'tutor' AND text LIKE '%<skills%' ORDER BY created_at, rowid")
+      .all() as unknown as { sessionId: string; text: string }[];
   }
 
   listMessages(sessionId: string): ChatMessage[] {
