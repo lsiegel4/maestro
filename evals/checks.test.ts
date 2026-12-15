@@ -27,6 +27,7 @@ describe("analyzeTurn", () => {
   it("reports broken blocks", () => {
     expect(analyzeTurn("<quiz>\n{not json at all\n</quiz>").blockErrors[0]).toMatch(/quiz/);
     expect(analyzeTurn("<choices>\nonly one\n</choices>").blockErrors[0]).toMatch(/choices/);
+    expect(analyzeTurn("<skills>\nTracing = 2 (loses track of returns)\nnot a skill\n</skills>").blockErrors).toEqual(["skills: 1 malformed lines"]);
   });
 });
 

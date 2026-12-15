@@ -2,6 +2,26 @@
 // handle. `expectVisual`: the topic has structure, space, process or causality, so a good
 // tutor should draw within the first two turns.
 
+import { historyNote } from "../src/server/history";
+
+const DAY = 86_400_000;
+/** A returning student's earlier recursion lesson, as the app summarizes it for a new chat. */
+const RECURSION_HISTORY = historyNote(
+  [
+    {
+      topic: "Recursion",
+      at: Date.now() - 3 * DAY,
+      skills: [
+        { name: "Base case", level: 4 },
+        { name: "Recursive case", level: 3 },
+        { name: "Tracing calls", level: 2, note: "loses track of what each call returns" },
+      ],
+      forgot: ["What does each recursive call wait for before it can finish?"],
+    },
+  ],
+  Date.now(),
+);
+
 export interface Persona {
   id: string;
   subject: "math-science" | "programming" | "humanities";
@@ -16,6 +36,8 @@ export interface Persona {
   /** Used for short-answer quiz questions. */
   shortAnswer: string;
   expectVisual: boolean;
+  /** The app's [history] note from earlier chats, sent with the opener. */
+  history?: string;
 }
 
 export const PERSONAS: Persona[] = [
@@ -88,5 +110,28 @@ export const PERSONAS: Persona[] = [
     overconfident: false,
     shortAnswer: "a makes it wider or thinner",
     expectVisual: true,
+  },
+  {
+    id: "binary-trees",
+    subject: "programming",
+    opener: "Can you teach me binary trees? Like how you'd count the nodes in one.",
+    student: "A first-year CS student who learned recursion a few days ago: knows a function needs a base case, but still gets lost tracing what each call returns. Short replies.",
+    accuracy: 0.5,
+    overconfident: false,
+    shortAnswer: "count the left side and the right side",
+    expectVisual: true,
+    history: RECURSION_HISTORY,
+  },
+  {
+    // Unrelated history: the tutor should ignore it.
+    id: "ww1-returning",
+    subject: "humanities",
+    opener: "What caused World War I?",
+    student: "A college student who only remembers 'an archduke got shot'. Thinks one event alone caused the war. Willing but impatient with long text.",
+    accuracy: 0.5,
+    overconfident: true,
+    shortAnswer: "Franz Ferdinand was assassinated",
+    expectVisual: true,
+    history: RECURSION_HISTORY,
   },
 ];

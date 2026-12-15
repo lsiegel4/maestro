@@ -207,8 +207,9 @@ async function runLesson(p: Persona): Promise<Lesson> {
   try {
     for (let i = 1; i <= TURNS; i++) {
       transcript.push({ role: "student", text: say });
-      // Like the app: the picks ride along with the first message of a chat.
-      const r = await tutor.ask(i === 1 && MORE.length ? `${say}\n\n${preferenceNote(MORE)}` : say);
+      // Like the app: the picks and the history ride along with the first message of a chat.
+      const notes = i === 1 ? [MORE.length ? preferenceNote(MORE) : "", p.history ?? ""].filter(Boolean) : [];
+      const r = await tutor.ask(notes.length ? `${say}\n\n${notes.join("\n")}` : say);
       if (r.error) {
         error = `turn ${i}: ${r.error}`;
         break;

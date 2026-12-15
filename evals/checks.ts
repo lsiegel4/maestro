@@ -5,6 +5,7 @@ import { lintBoard, type LintIssue } from "../src/web/board/lint";
 import { parseExercise, parseQuiz, parseWorked } from "../src/web/blocks/parse";
 import { parseTeachBack } from "../src/web/blocks/teachback";
 import { parseRememberCards } from "../src/shared/review";
+import { parseSkillLines } from "../src/shared/skills";
 
 const TOOL_TAGS = new Set(["board", "explainer", "quiz", "exercise", "worked", "teachback", "choices"]);
 const VISUAL_TAGS = new Set(["board", "explainer"]);
@@ -64,7 +65,7 @@ function checkBlock(b: BlockSegment): string | null {
       return n >= 2 && n <= 4 ? null : `choices: ${n} options (want 2-4)`;
     }
     case "skills": {
-      const bad = b.body.split("\n").filter((l) => l.trim() && !/=\s*[0-5]\s*$/.test(l));
+      const bad = b.body.split("\n").filter((l) => l.trim() && parseSkillLines(l).length === 0);
       return bad.length ? `skills: ${bad.length} malformed lines` : null;
     }
     case "remember":
