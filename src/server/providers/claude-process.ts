@@ -34,7 +34,8 @@ export class ClaudeProcess {
   readonly model: ClaudeArgsOptions["model"];
   readonly effort: ClaudeArgsOptions["effort"];
   readonly resume: boolean;
-  readonly materialsDir: string | undefined;
+  /** Folders this process may read (fixed at launch). */
+  readonly readDirs: string[];
   private child: ChildProcess;
   private parser = new ClaudeStreamParser();
   private stderrTail = "";
@@ -46,7 +47,7 @@ export class ClaudeProcess {
     this.model = opts.model;
     this.effort = opts.effort;
     this.resume = opts.resume;
-    this.materialsDir = opts.materialsDir;
+    this.readDirs = opts.readDirs ?? [];
     this.child = spawn(opts.bin, buildClaudeArgs(opts), {
       cwd: opts.cwd,
       env: opts.env,

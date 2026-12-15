@@ -38,6 +38,11 @@ function queueFlush(): void {
 let restoredSession = false;
 
 function receive(msg: ServerMsg): void {
+  if (msg.t === "folder.result") {
+    folderWaiters.get(msg.requestId)?.(msg);
+    folderWaiters.delete(msg.requestId);
+    return;
+  }
   if (msg.t === "tutor.delta") {
     deltaBuf.push(msg);
     queueFlush();
@@ -70,6 +75,8 @@ export function startConnection(): void {
   connection.start({
     onMessage: receive,
     onState(state, { attempts }) {
+      // A folder answer can't arrive on a lost connection.
+      if (state !== "open") endFolderWaits();
       useStore.setState((s) => {
         const conn = { state, attempts, everOpen: s.conn.everOpen || state === "open" };
         if (state !== "waiting" || !s.creating) return { conn };
@@ -201,6 +208,36 @@ export function uploadFiles(files: { id: string; name: string; pages: { text: st
   }
   return files.map((f) => ({ id: f.id, name: f.name, pages: f.pages.length }));
 }
+
+// ---------------------------------------------------------------- shared folders
+
+export type FolderResult = Extract<ServerMsg, { t: "folder.result" }>;
+const folderWaiters = new Map<string, (r: FolderResult | null) => void>();
+
+function endFolderWaits(): void {
+  for (const done of folderWaiters.values()) done(null);
+  folderWaiters.clear();
+}
+
+function askFolder(msg: { t: "folder.pick" } | { t: "folder.check"; path: string }): Promise<FolderResult | null> {
+  const requestId = crypto.randomUUID();
+  return new Promise((resolve) => {
+    folderWaiters.set(requestId, resolve);
+    if (!send({ ...msg, requestId })) {
+      folderWaiters.delete(requestId);
+      resolve(null);
+    }
+  });
+}
+
+/** Opens the system's folder picker on this computer. Null if not connected. */
+export const pickFolder = () => askFolder({ t: "folder.pick" });
+/** Closes the folder picker the student gave up on; its pickFolder() then answers cancelled. */
+export function cancelFolderPick(): void {
+  connection.send({ t: "folder.cancel" });
+}
+/** Checks a folder path the student typed. Null if not connected. */
+export const checkFolder = (path: string) => askFolder({ t: "folder.check", path });
 
 /** Lock in the student's prediction for a board; the tutor hears it with their next message. */
 export function predict(boardKey: string, title: string, prediction: string): void {

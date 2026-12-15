@@ -238,7 +238,8 @@ about 1500 characters. Deleting a chat removes it from the history.
 
 ## Student files
 
-Students can attach photos and PDFs (attach button, paste, or drag and drop).
+Students can attach photos and PDFs (attach menu, paste, or drag and drop) and share
+code folders from their computer (attach menu).
 
 - **Photos** are shrunk in the browser (at most 1568 px on the long side, JPEG) and sent
   with the message as images, up to 4 per message.
@@ -247,12 +248,23 @@ Students can attach photos and PDFs (attach button, paste, or drag and drop).
   `~/.maestro/materials/<chat id>/<file>/page-01.txt` and `page-01.jpg`. The message
   carries a hidden note:
   `[material] The student added notes.pdf (20 pages). Its pages are in …/notes/: …`
-- Only a chat with a PDF gets file tools (`Read`, `Grep`), confined to its own folder
-  (`--restricted --add-dir <folder> --permission-prompts none`). The tutor searches the
-  text and opens only the pages it needs, so the file doesn't ride along in every turn.
-  Tools are fixed when Claude Code starts, so the first PDF in a chat restarts its process
-  (resuming the conversation). While it reads, the student sees "Reading notes.pdf, page 4".
-- Deleting a chat deletes its folder.
+- **Code folders** are chosen in the system's folder window (macOS: `osascript`
+  `choose folder`; Windows: PowerShell's `FolderBrowserDialog`) or typed as a path (the
+  only way on Linux for now). The server checks each folder (`checkFolder`): not a whole
+  drive, the home folder or a folder above it, a private settings folder (`~/.ssh`,
+  `~/.config`, `~/Library`…) or Maestro's own folder. A chat's folders are listed in
+  `folders.json` in its materials folder, and the message carries a hidden note:
+  `[folder] The student shared their folder "app" at /Users/…/app/. …`
+- Only a chat with a PDF or a folder gets file tools (`Read`, `Grep`, `Glob`), confined
+  to its own materials folder and its shared folders (`--restricted --add-dir <folders…>
+  --permission-prompts none`), read-only. Deny rules (`SECRET_FILES`: `.env`, keys,
+  `.git/`, `.ssh/`…) hide private files from all three tools. The tutor searches the
+  text and opens only the pages or files it needs, so nothing rides along in every turn.
+  Tools and folders are fixed when Claude Code starts, so the first PDF or folder in a
+  chat restarts its process (resuming the conversation). While it reads, the student
+  sees "Reading notes.pdf, page 4" or "Reading app/src/main.js".
+- Deleting a chat deletes its materials folder and forgets its shared folders (the
+  folders themselves are never touched).
 
 ## `<remember>`
 

@@ -951,7 +951,8 @@
   background: var(--paper);
   font-size: var(--text-sm);
 }
-.attach-item.pdf {
+.attach-item.pdf,
+.attach-item.folder {
   padding: 5px 4px 5px 10px;
 }
 .attach-item.photo img {
@@ -1006,6 +1007,108 @@
 .attach-remove .icon {
   width: 14px;
   height: 14px;
+}
+
+/* The paperclip's menu */
+.attach-menu {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+.attach-panel {
+  bottom: calc(100% + 6px);
+  left: 0;
+  width: min(290px, calc(100vw - 32px));
+  display: grid;
+  gap: 2px;
+  padding: var(--s-2);
+}
+.start .attach-panel {
+  bottom: auto;
+  top: calc(100% + 6px);
+}
+.attach-option {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  padding: 8px;
+  border: 0;
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.attach-option:hover {
+  background: var(--paper-2);
+}
+.attach-option .icon {
+  flex: none;
+  margin-top: 1px;
+  color: var(--ink-2);
+}
+.attach-option.minor {
+  padding: 6px 8px 6px 36px;
+  font-size: var(--text-xs);
+  color: var(--ink-2);
+}
+
+/* Typing a folder's path */
+.folder-path {
+  display: flex;
+  flex: 1 0 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 2px;
+  padding: 4px 4px 4px 10px;
+  border: 1px solid var(--rule);
+  border-radius: var(--r-md);
+  background: var(--paper);
+}
+.folder-path:focus-within {
+  border-color: var(--focus);
+}
+.folder-path > .icon {
+  flex: none;
+  color: var(--ink-2);
+}
+.folder-path-input {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 28px;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font-family: var(--font-code);
+  font-size: var(--text-sm);
+  outline: none;
+}
+.folder-path-share {
+  height: 28px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--ink);
+  color: var(--paper);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.folder-path-share:disabled {
+  background: var(--paper-3);
+  color: var(--ink-3);
+  cursor: default;
+}
+.folder-path-error {
+  flex: 1 0 100%;
+  margin: 0;
+  padding: 0 0 4px 24px;
+  font-size: var(--text-xs);
+  color: var(--wrong);
 }
 
 /* On a sent message */

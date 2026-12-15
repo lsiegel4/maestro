@@ -120,6 +120,7 @@ class MockSocket implements SocketLike {
   };
   private replyIndex: Record<string, number> = {};
   private stream: { sessionId: string; messageId: string; timer: ReturnType<typeof setTimeout> } | null = null;
+  private picking: { timer: ReturnType<typeof setTimeout>; requestId: string } | null = null;
   private fixed = false;
   private seq = 0;
   private cards: ReviewCard[] = [
@@ -217,6 +218,34 @@ class MockSocket implements SocketLike {
         return;
       case "prefs.set":
         return;
+      case "folder.pick": {
+        // As if the student chose a folder in the system's folder window.
+        const requestId = msg.requestId;
+        const timer = setTimeout(() => {
+          this.picking = null;
+          this.emit({ t: "folder.result", requestId, folder: { path: "/Users/you/code/snake-game", name: "snake-game" } });
+        }, 3500);
+        this.picking = { timer, requestId };
+        return;
+      }
+      case "folder.cancel":
+        if (this.picking) {
+          clearTimeout(this.picking.timer);
+          this.emit({ t: "folder.result", requestId: this.picking.requestId, cancelled: true });
+          this.picking = null;
+        }
+        return;
+      case "folder.check": {
+        const path = msg.path.trim().replace(/\/+$/, "");
+        const name = path.split(/[\\/]/).pop() ?? "";
+        const result = !/^(\/|[A-Za-z]:\\|~)/.test(path)
+          ? { error: "Type the folder's full path, starting from the top of the drive." }
+          : !name || path === "~" || /^\/(Users|home)\/[^/]+$/.test(path)
+            ? { error: "That would share your whole home folder. Choose a project folder instead." }
+            : { folder: { path, name } };
+        this.emit({ t: "folder.result", requestId: msg.requestId, ...result });
+        return;
+      }
       case "material.page":
         console.info(`[mock] page ${msg.page} of ${msg.pages} of ${msg.name}: ${msg.text.length} chars of text, ${Math.round(msg.image.length / 1024)} KB image`);
         return;
@@ -262,6 +291,7 @@ class MockSocket implements SocketLike {
     // Like the real tutor: a short hidden-reasoning pause, then the reply streams. With an
     // attached PDF it first "reads" a page, as the real tutor does with its file tools.
     const file = meta?.files?.[0];
+    const folder = meta?.folders?.[0];
     this.stream = { sessionId, messageId: tutor.id, timer: setTimeout(() => {
       this.emit({ t: "session.status", sessionId, warm: true, busy: true, thinking: true });
       const start = () => {
@@ -270,6 +300,14 @@ class MockSocket implements SocketLike {
         tick();
       };
       this.stream!.timer = setTimeout(() => {
+        if (folder) {
+          this.emit({ t: "session.status", sessionId, warm: true, busy: true, activity: `Looking through ${folder.name}` });
+          this.stream!.timer = setTimeout(() => {
+            this.emit({ t: "session.status", sessionId, warm: true, busy: true, activity: `Reading ${folder.name}/src/main.js` });
+            this.stream!.timer = setTimeout(start, 1200);
+          }, 900);
+          return;
+        }
         if (!file) return start();
         this.emit({ t: "session.status", sessionId, warm: true, busy: true, activity: `Searching ${file.name}` });
         this.stream!.timer = setTimeout(() => {

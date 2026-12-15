@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { isAllowedHost, isAllowedOrigin } from "./security.js";
-import { buildClaudeArgs, childEnv, EFFORT_FLAG } from "./providers/claude-code.js";
+import { buildClaudeArgs, childEnv, EFFORT_FLAG, SECRET_FILES } from "./providers/claude-code.js";
 import { parseClientMsg } from "./validate.js";
 import { makeTitle } from "./service.js";
 
@@ -49,14 +49,24 @@ describe("Claude command line", () => {
     expect(args).not.toContain("--add-dir");
   });
 
-  it("gives a chat with student files read-only tools confined to its folder", () => {
-    const args = buildClaudeArgs({ model: "haiku", effort: "off", systemPrompt: "SYS", claudeSessionId: "u-1", resume: false, materialsDir: "/m/s1" });
+  it("gives a chat with student files or folders read-only tools confined to them, secrets denied", () => {
+    const args = buildClaudeArgs({ model: "haiku", effort: "off", systemPrompt: "SYS", claudeSessionId: "u-1", resume: false, readDirs: ["/m/s1", "/Users/me/code/app"] });
     const flag = (name: string) => args[args.indexOf(name) + 1];
-    expect(flag("--tools")).toBe("Read,Grep");
-    expect(flag("--add-dir")).toBe("/m/s1");
+    expect(flag("--tools")).toBe("Read,Grep,Glob");
+    const at = args.indexOf("--add-dir");
+    expect(args.slice(at + 1, at + 3)).toEqual(["/m/s1", "/Users/me/code/app"]);
     expect(flag("--permission-prompts")).toBe("none");
     expect(args).toContain("--restricted");
     expect(flag("--setting-sources")).toBe("");
+    // The deny rules follow --disallowedTools up to the next flag.
+    const deny = args.indexOf("--disallowedTools");
+    const rules = args.slice(deny + 1, args.findIndex((a, i) => i > deny && a.startsWith("--")));
+    expect(rules).toEqual(SECRET_FILES);
+    for (const r of ["Read(**/.env)", "Read(**/.env.*)", "Read(**/*.pem)", "Read(**/id_rsa*)", "Read(**/.git/**)", "Read(**/.ssh/**)"]) expect(rules).toContain(r);
+    // No file tools at all without folders.
+    const none = buildClaudeArgs({ model: "haiku", effort: "off", systemPrompt: "SYS", claudeSessionId: "u-1", resume: false, readDirs: [] });
+    expect(none[none.indexOf("--tools") + 1]).toBe("");
+    expect(none).not.toContain("--disallowedTools");
   });
 
   it("drops a parent Claude Code session's env but keeps auth and proxy settings", () => {
@@ -109,6 +119,25 @@ describe("parseClientMsg", () => {
       { ...page, page: 4 },
       { ...page, image: "data:image/png;base64,iVBORw0KGgo=" },
       { ...page, pages: 0 },
+    ]) {
+      expect(parseClientMsg(JSON.stringify(v)).ok).toBe(false);
+    }
+  });
+
+  it("accepts shared folders and folder requests, rejecting bad ones", () => {
+    const folder = { path: "/Users/me/code/app", name: "app" };
+    const only = parseClientMsg(JSON.stringify({ t: "message.send", sessionId: "s", text: "", meta: { folders: [{ ...folder, extra: 1 }] } }));
+    expect(only).toEqual({ ok: true, msg: { t: "message.send", sessionId: "s", text: "", meta: { folders: [folder] } } });
+    expect(parseClientMsg('{"t":"folder.pick","requestId":"r1"}')).toEqual({ ok: true, msg: { t: "folder.pick", requestId: "r1" } });
+    expect(parseClientMsg('{"t":"folder.cancel"}')).toEqual({ ok: true, msg: { t: "folder.cancel" } });
+    expect(parseClientMsg('{"t":"folder.check","requestId":"r1","path":"~/code"}')).toEqual({ ok: true, msg: { t: "folder.check", requestId: "r1", path: "~/code" } });
+    for (const v of [
+      { t: "message.send", sessionId: "s", text: "x", meta: { folders: Array(5).fill(folder) } },
+      { t: "message.send", sessionId: "s", text: "x", meta: { folders: [{ ...folder, path: " " }] } },
+      { t: "message.send", sessionId: "s", text: "x", meta: { folders: [{ ...folder, path: "x".repeat(1025) }] } },
+      { t: "message.send", sessionId: "s", text: "x", meta: { folders: [{ path: folder.path }] } },
+      { t: "folder.pick" },
+      { t: "folder.check", requestId: "r1" },
     ]) {
       expect(parseClientMsg(JSON.stringify(v)).ok).toBe(false);
     }

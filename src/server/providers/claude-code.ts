@@ -74,9 +74,42 @@ export interface ClaudeArgsOptions {
   claudeSessionId: string;
   /** Continue an existing CLI conversation (--resume) instead of starting it (--session-id). */
   resume: boolean;
-  /** The chat's folder of student files. When set, the tutor may read and search it, and only it. */
-  materialsDir?: string;
+  /** Folders the tutor may read and search: the chat's attached files and the folders the student
+   *  shared. Empty or unset: no file tools at all. */
+  readDirs?: string[];
 }
+
+/** Files the tutor may never read in a shared folder, even when asked: keys, tokens, passwords and
+ *  git's internals (a remote's URL can hold a token). Grep and Glob skip them too. */
+export const SECRET_FILES = [
+  "**/.env",
+  "**/.env.*",
+  "**/*.pem",
+  "**/*.key",
+  "**/*.p12",
+  "**/*.pfx",
+  "**/*.keystore",
+  "**/*.jks",
+  "**/id_rsa*",
+  "**/id_dsa*",
+  "**/id_ecdsa*",
+  "**/id_ed25519*",
+  "**/.npmrc",
+  "**/.pypirc",
+  "**/.netrc",
+  "**/.git-credentials",
+  "**/.htpasswd",
+  "**/credentials.json",
+  "**/.credentials.json",
+  "**/*.tfstate",
+  "**/.git/**",
+  "**/.ssh/**",
+  "**/.aws/**",
+  "**/.gnupg/**",
+  "**/.docker/**",
+  "**/.kube/**",
+  "**/.claude/**",
+].map((p) => `Read(${p})`);
 
 /** Persistent stream-json process, isolated from the user's settings, hooks, plugins, MCP and tools. */
 export function buildClaudeArgs(o: ClaudeArgsOptions): string[] {
@@ -91,10 +124,10 @@ export function buildClaudeArgs(o: ClaudeArgsOptions): string[] {
     "--system-prompt", o.systemPrompt,
     // Re-render the prompt on every request so resumed sessions pick up prompt updates.
     "--system-prompt-snapshot", "off",
-    // File tools only for a chat with student files, confined to that chat's folder (and the
-    // empty workspace); anything that would need permission is denied, never asked.
-    ...(o.materialsDir
-      ? ["--tools", "Read,Grep", "--restricted", "--permission-prompts", "none", "--add-dir", o.materialsDir]
+    // Read-only file tools only for a chat with student files or shared folders, confined to those
+    // (and the empty workspace); anything that would need permission is denied, never asked.
+    ...(o.readDirs?.length
+      ? ["--tools", "Read,Grep,Glob", "--restricted", "--permission-prompts", "none", "--add-dir", ...o.readDirs, "--disallowedTools", ...SECRET_FILES]
       : ["--tools", ""]),
     "--strict-mcp-config",
     "--disable-slash-commands",

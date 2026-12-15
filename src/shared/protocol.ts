@@ -51,9 +51,18 @@ export interface Attachment {
   pages: number;
 }
 
+/** A folder on the student's computer (usually a code project) shared with a chat's tutor. */
+export interface SharedFolder {
+  /** Absolute path, as the server resolved it. */
+  path: string;
+  name: string;
+}
+
 /** Most pages read from one PDF, and most photos on one message. */
 export const MAX_PDF_PAGES = 50;
 export const MAX_PHOTOS = 4;
+/** Most folders shared on one message. */
+export const MAX_FOLDERS = 4;
 
 export type MessageKind = "quiz-result" | "exercise-result" | "worked-result" | "teachback-result" | "choice" | "sketch";
 
@@ -67,6 +76,8 @@ export interface MessageMeta {
   images?: string[];
   /** PDFs the student attached. The tutor reads their pages from the chat's folder. */
   files?: Attachment[];
+  /** Folders the student shared with this chat (the tutor may read them, never change them). */
+  folders?: SharedFolder[];
   /** For block results: "<tutorMessageId>:<blockIndex>" of the block answered. */
   ref?: string;
   /** Interface notes for the tutor only (a prediction, what the student set on the board).
@@ -105,6 +116,12 @@ export type ClientMsg =
   | { t: "session.update"; sessionId: string; model?: ModelId; effort?: Effort; title?: string }
   | { t: "session.delete"; sessionId: string }
   | { t: "message.send"; sessionId: string; text: string; meta?: MessageMeta }
+  /** Open the system's folder picker on this computer (answered with folder.result). */
+  | { t: "folder.pick"; requestId: string }
+  /** Check a folder path the student typed (answered with folder.result). */
+  | { t: "folder.check"; requestId: string; path: string }
+  /** Close the folder picker the student gave up on (its folder.pick answers cancelled). */
+  | { t: "folder.cancel" }
   /** One page of an attached PDF (sent before the message that names it in meta.files).
    *  text: the page's text layer; image: a JPEG data URL of the rendered page. */
   | { t: "material.page"; materialId: string; name: string; page: number; pages: number; text: string; image: string }
@@ -132,6 +149,9 @@ export type ServerMsg =
   | { t: "tutor.done"; sessionId: string; messageId: string; status: MessageStatus; error?: string; timing?: TurnTiming }
   | { t: "review.status"; due: number; total: number; nextDue: number | null }
   | { t: "review.cards"; cards: ReviewCard[] }
+  /** The folder the student picked or typed, or why not: cancelled, no picker on this system
+   *  (type a path instead), or a problem with the folder. */
+  | { t: "folder.result"; requestId: string; folder?: SharedFolder; cancelled?: boolean; noPicker?: boolean; error?: string }
   | { t: "error"; message: string; sessionId?: string };
 
 export const DEFAULT_TITLE = "New session";

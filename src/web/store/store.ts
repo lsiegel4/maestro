@@ -259,6 +259,9 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
     case "review.cards":
       return { reviewCards: msg.cards };
 
+    case "folder.result":
+      return null; // answered in actions (pickFolder, checkFolder)
+
     case "error": {
       if (msg.sessionId && msg.sessionId !== s.currentId && !s.creating) return null;
       const patch: Partial<State> = { loading: false, checkingProviders: false };

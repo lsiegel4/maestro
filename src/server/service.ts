@@ -13,6 +13,7 @@ import {
   type MessageStatus,
   type ProviderStatus,
   type ServerMsg,
+  type SharedFolder,
 } from "../shared/protocol.js";
 import { Store, toSummary, type SessionRow } from "./db.js";
 import type { LearningPref } from "../shared/prefs.js";
@@ -20,7 +21,8 @@ import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
 import { gradeCard, newCardState } from "./review.js";
 import { collectHistory, historyNote } from "./history.js";
 import { PHOTO_DATA_URL, PNG_DATA_URL } from "./validate.js";
-import { attachMaterial, chatMaterialsDir, describeToolUse, hasMaterials, materialNote, removeChatMaterials, savePage, type ChatMaterial } from "./materials.js";
+import { cancelFolderPick, checkFolder, describeFolderToolUse, folderNote, pickFolder, readableDirs, shareFolders, sharedFolders } from "./folders.js";
+import { attachMaterial, describeToolUse, materialNote, removeChatMaterials, savePage, type ChatMaterial } from "./materials.js";
 import { childEnv, detectClaudeCode, INSTALL_HINT, startLogin, type ClaudeDetection, type LoginHandle } from "./providers/claude-code.js";
 import { ClaudeProcess, type ExitInfo, type UserContent } from "./providers/claude-process.js";
 import { CRASH_MESSAGE, describeFailure, NOT_LOGGED_IN_MESSAGE, type FailureInfo, type StreamEvent, type TurnUsage } from "./providers/claude-stream.js";
@@ -193,6 +195,15 @@ export class MaestroService {
           reply({ t: "error", message: `Couldn't save ${msg.name}. Try attaching it again.` });
         }
         return;
+      case "folder.pick": {
+        const picked = await pickFolder();
+        if (!("path" in picked)) return reply({ t: "folder.result", requestId: msg.requestId, ...picked });
+        return reply({ t: "folder.result", requestId: msg.requestId, ...checkFolder(picked.path) });
+      }
+      case "folder.check":
+        return reply({ t: "folder.result", requestId: msg.requestId, ...checkFolder(msg.path) });
+      case "folder.cancel":
+        return cancelFolderPick();
       case "turn.interrupt":
         return this.interrupt(msg.sessionId);
       case "turn.retry":
@@ -239,14 +250,14 @@ export class MaestroService {
     const now = Date.now();
     const first = msg.firstMessage?.trim() ?? "";
     const firstMeta = msg.firstMeta;
-    const hasFirst = !!(first || firstMeta?.images?.length || firstMeta?.files?.length);
+    const hasFirst = !!(first || firstMeta?.images?.length || firstMeta?.files?.length || firstMeta?.folders?.length);
     const model = msg.model ?? DEFAULT_MODEL;
     const effort = msg.effort ?? DEFAULT_EFFORT;
-    // The spare has no file tools; a chat that starts with a PDF needs a process that does.
-    const spare = firstMeta?.files?.length ? undefined : this.takeSpare(model, effort);
+    // The spare has no file tools; a chat that starts with a PDF or a folder needs a process that does.
+    const spare = firstMeta?.files?.length || firstMeta?.folders?.length ? undefined : this.takeSpare(model, effort);
     const row: SessionRow = {
       id: randomUUID(),
-      title: hasFirst ? makeTitle(first || firstMeta?.files?.[0]?.name || "") || DEFAULT_TITLE : DEFAULT_TITLE,
+      title: hasFirst ? makeTitle(first || firstMeta?.files?.[0]?.name || firstMeta?.folders?.[0]?.name || "") || DEFAULT_TITLE : DEFAULT_TITLE,
       provider: "claude-code",
       model,
       effort,
@@ -348,13 +359,14 @@ export class MaestroService {
   }
 
   /** Returns a live process matching the session's model/effort and file access, spawning one if
-   *  needed. Tools and folders are fixed when the CLI starts, so a chat's first attached file
-   *  swaps its process for one that can read it (resuming the same conversation). */
+   *  needed. Tools and folders are fixed when the CLI starts, so a chat's first attached file or
+   *  shared folder swaps its process for one that can read it (resuming the same conversation). */
   private ensureProcess(row: SessionRow): ClaudeProcess {
     const rt = this.runtime(row.id);
     rt.lastUsed = Date.now();
-    const materialsDir = hasMaterials(row.id) ? chatMaterialsDir(row.id) : undefined;
-    if (rt.proc?.alive && rt.proc.model === row.model && rt.proc.effort === row.effort && rt.proc.materialsDir === materialsDir) return rt.proc;
+    const readDirs = readableDirs(row.id);
+    const sameDirs = rt.proc?.readDirs.length === readDirs.length && readDirs.every((d, i) => rt.proc!.readDirs[i] === d);
+    if (rt.proc?.alive && rt.proc.model === row.model && rt.proc.effort === row.effort && sameDirs) return rt.proc;
     if (rt.proc?.alive) void rt.proc.stop();
     rt.proc = undefined;
     this.evictFor(row.id);
@@ -368,7 +380,7 @@ export class MaestroService {
       systemPrompt: this.systemPrompt,
       claudeSessionId: row.claudeSessionId,
       resume: row.claudeStarted,
-      materialsDir,
+      readDirs,
       onEvent: (ev) => this.onEvent(row.id, proc, ev),
       onExit: (info) => this.onExit(row.id, proc, info),
     });
@@ -476,12 +488,20 @@ export class MaestroService {
       if (!m) return reply({ t: "error", message: `Couldn't add ${f.name}: some of its pages didn't arrive. Attach it again.`, sessionId });
       attached.push(m);
     }
+    // Shared folders are checked again here (they may have moved) and added to the chat's list.
+    const folders: SharedFolder[] = [];
+    for (const f of meta?.folders ?? []) {
+      const checked = checkFolder(f.path);
+      if ("error" in checked) return reply({ t: "error", message: `Couldn't share ${f.name}: ${checked.error}`, sessionId });
+      folders.push(checked.folder);
+    }
+    if (folders.length) shareFolders(sessionId, folders);
 
     // A new chat's first message carries what the student learned in earlier chats.
     const firstTurn = this.store.userMessageCount(sessionId) === (opts.reuseUser ? 1 : 0);
     const history = firstTurn ? historyNote(collectHistory(this.store, sessionId), Date.now()) : "";
     // Interface notes (a prediction, board settings), the picks and the history go to the tutor, not the transcript.
-    const extra = [...(meta?.notes ?? []), note, history, materialNote(attached)].filter(Boolean).join("\n");
+    const extra = [...(meta?.notes ?? []), note, history, materialNote(attached), folderNote(folders)].filter(Boolean).join("\n");
     const sent = extra ? (text.trim() ? `${text}\n\n${extra}` : extra) : text;
 
     let content: UserContent = sent;
@@ -502,7 +522,7 @@ export class MaestroService {
       const user: ChatMessage = { id: randomUUID(), sessionId, role: "user", text, status: "done", createdAt: now };
       if (meta) user.meta = meta;
       this.store.saveMessage(user);
-      const title = row.title === DEFAULT_TITLE ? makeTitle(meta?.display ?? (text || meta?.files?.[0]?.name || "")) || undefined : undefined;
+      const title = row.title === DEFAULT_TITLE ? makeTitle(meta?.display ?? (text || meta?.files?.[0]?.name || meta?.folders?.[0]?.name || "")) || undefined : undefined;
       this.store.updateSession(sessionId, { updatedAt: now, title });
       this.opts.broadcast({ t: "message.added", message: user });
       this.broadcastSessions();
@@ -554,7 +574,7 @@ export class MaestroService {
         }
         return;
       case "tool":
-        turn.activity = describeToolUse(sessionId, ev.name, ev.input);
+        turn.activity = describeFolderToolUse(sharedFolders(sessionId), ev.name, ev.input) ?? describeToolUse(sessionId, ev.name, ev.input);
         turn.afterTool = true;
         this.emitStatus(sessionId);
         return;
