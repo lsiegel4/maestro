@@ -22,6 +22,8 @@ import { gradeCard, newCardState } from "./review.js";
 import { collectHistory, historyNote } from "./history.js";
 import { PHOTO_DATA_URL, PNG_DATA_URL } from "./validate.js";
 import { cancelFolderPick, checkFolder, describeFolderToolUse, folderNote, pickFolder, readableDirs, shareFolders, sharedFolders } from "./folders.js";
+import { speechEngine } from "./speech-model.js";
+import { VoiceHub } from "./voice.js";
 import { attachMaterial, describeToolUse, materialNote, removeChatMaterials, savePage, type ChatMaterial } from "./materials.js";
 import { childEnv, detectClaudeCode, INSTALL_HINT, startLogin, type ClaudeDetection, type LoginHandle } from "./providers/claude-code.js";
 import { ClaudeProcess, type ExitInfo, type UserContent } from "./providers/claude-process.js";
@@ -100,11 +102,13 @@ export class MaestroService {
   private signInFailed = false;
   private log: (line: string) => void;
   private systemPrompt: string;
+  private voice: VoiceHub;
 
   constructor(private opts: ServiceOptions) {
     this.store = opts.store;
     this.log = opts.log ?? ((l) => console.log(l));
     this.systemPrompt = opts.systemPrompt ?? TUTOR_SYSTEM_PROMPT;
+    this.voice = new VoiceHub(speechEngine, this.log);
     this.sweeper = setInterval(() => this.sweepIdle(), 60_000);
     this.sweeper.unref();
     void this.detect();
@@ -204,6 +208,12 @@ export class MaestroService {
         return reply({ t: "folder.result", requestId: msg.requestId, ...checkFolder(msg.path) });
       case "folder.cancel":
         return cancelFolderPick();
+      case "voice.start":
+        return this.voice.start(msg.voiceId, reply);
+      case "voice.audio":
+        return this.voice.audio(msg.voiceId, msg.pcm);
+      case "voice.stop":
+        return this.voice.stop(msg.voiceId);
       case "turn.interrupt":
         return this.interrupt(msg.sessionId);
       case "turn.retry":
@@ -705,6 +715,7 @@ export class MaestroService {
   async shutdown(): Promise<void> {
     clearInterval(this.sweeper);
     this.signIn?.cancel();
+    this.voice.shutdown();
     const procs = [...this.runtimes.values(), { proc: this.spare?.proc }].map((rt) => rt.proc).filter((p): p is ClaudeProcess => !!p?.alive);
     await Promise.race([Promise.all(procs.map((p) => p.kill())), new Promise((r) => setTimeout(r, 4000))]);
   }

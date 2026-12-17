@@ -43,3 +43,31 @@
   white-space: pre-wrap;
   color: var(--ink-2);
 }
+
+.tb .mb-actions-left > .mb-note {
+  margin-top: 0 !important;
+}
+
+.mb-mic {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 10px;
+}
+
+.mb-mic.on,
+.mb-mic.on:hover:not(:disabled) {
+  border-color: var(--wrong);
+  background: var(--wrong-bg);
+  color: var(--wrong);
+}
+
+.mb-mic.on .icon {
+  animation: breathe 1.6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mb-mic.on .icon {
+    animation: none;
+  }
+}

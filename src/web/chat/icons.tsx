@@ -97,6 +97,13 @@ export const PaperclipIcon = () => (
   </Icon>
 );
 
+export const MicIcon = () => (
+  <Icon>
+    <rect x="7.5" y="2.5" width="5" height="9" rx="2.5" />
+    <path d="M4.5 9.5a5.5 5.5 0 0011 0M10 15v2.5" />
+  </Icon>
+);
+
 export const FolderIcon = () => (
   <Icon size={18}>
     <path d="M3 6a1.5 1.5 0 011.5-1.5h3.6l1.8 2h5.6A1.5 1.5 0 0117 8v6.5a1.5 1.5 0 01-1.5 1.5h-11A1.5 1.5 0 013 14.5z" />

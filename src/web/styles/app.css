@@ -931,6 +931,15 @@
   color: var(--ink-3);
   cursor: default;
 }
+/* Voice typing: the mic turns red while it listens. */
+.composer-attach.mic.on,
+.composer-attach.mic.on:hover {
+  background: var(--wrong-bg);
+  color: var(--wrong);
+}
+.composer-attach.mic.on .icon {
+  animation: breathe 1.6s ease-in-out infinite;
+}
 .attach-tray {
   display: flex;
   flex: 1 0 100%;
@@ -1728,7 +1737,8 @@
 
 @media (prefers-reduced-motion: reduce) {
   .caret,
-  .conn-dot {
+  .conn-dot,
+  .composer-attach.mic.on .icon {
     animation: none;
   }
   .board-panel[data-enter],
