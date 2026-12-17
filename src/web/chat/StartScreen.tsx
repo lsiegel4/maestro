@@ -11,6 +11,7 @@ import { NoticeBar, useDraftField } from "./Composer";
 import { Review } from "./Review";
 import { SendIcon } from "./icons";
 import { SettingsPicker, SuggestionLine, useSuggestion } from "./Settings";
+import { MicButton, useVoiceInput } from "./Voice";
 
 const EXAMPLES = ["Why does ice float?", "How recursion works", "What caused World War I", "Spanish preterite vs. imperfect"];
 const ALL_KINDS: Suggestion["kind"][] = ["deep", "drill", "default"];
@@ -34,6 +35,10 @@ function StartForm() {
   const connected = useStore((s) => s.conn.state === "open");
   const { suggestion, dismiss } = useSuggestion(probe, draft, ALL_KINDS);
   const attach = useAttachments();
+  const voice = useVoiceInput(ref, (value) => {
+    if (ref.current) ref.current.value = value;
+    onInput();
+  });
 
   useEffect(() => {
     // Coming back after a failed start: restore what they typed.
@@ -61,6 +66,7 @@ function StartForm() {
     if ((!t && !attached) || !connected || (attached && attach.reading)) return;
     const meta = attached ? attach.toMeta() : undefined;
     if (meta === null) return;
+    voice.cancel();
     if (createSession(t, undefined, meta) && attached) attach.clear();
   };
 
@@ -86,7 +92,7 @@ function StartForm() {
             className="start-input"
             rows={1}
             aria-labelledby="start-title"
-            placeholder="A topic, a question, or something you're stuck on"
+            placeholder={voice.hint ?? "A topic, a question, or something you're stuck on"}
             onInput={onInput}
             onPaste={attach.onPaste}
             onKeyDown={(e) => {
@@ -96,6 +102,7 @@ function StartForm() {
               }
             }}
           />
+          <MicButton voice={voice} />
           <button type="submit" className="start-go" disabled={!(hasText || attach.items.length) || attach.reading || !connected} aria-label="Start">
             <SendIcon />
           </button>

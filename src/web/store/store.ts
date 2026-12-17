@@ -260,7 +260,11 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
       return { reviewCards: msg.cards };
 
     case "folder.result":
-      return null; // answered in actions (pickFolder, checkFolder)
+    case "voice.preparing":
+    case "voice.ready":
+    case "voice.text":
+    case "voice.end":
+      return null; // answered in actions (pickFolder, checkFolder, voiceLink)
 
     case "error": {
       if (msg.sessionId && msg.sessionId !== s.currentId && !s.creating) return null;

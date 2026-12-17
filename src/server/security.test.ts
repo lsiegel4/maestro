@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isAllowedHost, isAllowedOrigin } from "./security.js";
 import { buildClaudeArgs, childEnv, EFFORT_FLAG, SECRET_FILES } from "./providers/claude-code.js";
 import { parseClientMsg } from "./validate.js";
+import { MAX_VOICE_CHUNK } from "../shared/protocol.js";
 import { makeTitle } from "./service.js";
 
 describe("isAllowedHost (DNS rebinding guard)", () => {
@@ -138,6 +139,27 @@ describe("parseClientMsg", () => {
       { t: "message.send", sessionId: "s", text: "x", meta: { folders: [{ path: folder.path }] } },
       { t: "folder.pick" },
       { t: "folder.check", requestId: "r1" },
+    ]) {
+      expect(parseClientMsg(JSON.stringify(v)).ok).toBe(false);
+    }
+  });
+});
+
+describe("voice typing messages", () => {
+  it("accepts start, audio and stop", () => {
+    expect(parseClientMsg('{"t":"voice.start","voiceId":"v1"}')).toEqual({ ok: true, msg: { t: "voice.start", voiceId: "v1" } });
+    expect(parseClientMsg('{"t":"voice.stop","voiceId":"v1","x":1}')).toEqual({ ok: true, msg: { t: "voice.stop", voiceId: "v1" } });
+    expect(parseClientMsg('{"t":"voice.audio","voiceId":"v1","pcm":"AQD+/w=="}')).toEqual({ ok: true, msg: { t: "voice.audio", voiceId: "v1", pcm: "AQD+/w==" } });
+  });
+
+  it("rejects missing ids, non-base64 audio and oversized pieces", () => {
+    for (const v of [
+      { t: "voice.start" },
+      { t: "voice.stop", voiceId: "" },
+      { t: "voice.audio", voiceId: "v1" },
+      { t: "voice.audio", voiceId: "v1", pcm: "not base64!" },
+      { t: "voice.audio", voiceId: "v1", pcm: "A".repeat(MAX_VOICE_CHUNK + 4) },
+      { t: "voice.audio", voiceId: "x".repeat(101), pcm: "AQA=" },
     ]) {
       expect(parseClientMsg(JSON.stringify(v)).ok).toBe(false);
     }

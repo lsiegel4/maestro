@@ -4,6 +4,7 @@
 
 import type { Attachment, ClientMsg, MessageMeta, ServerMsg } from "../../shared/protocol";
 import { connection } from "../lib/socket";
+import { VOICE_ERRORS, type VoiceLink, type VoiceMsg } from "../lib/speech";
 import { load, save } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
 import { lastMessage } from "./derive";
@@ -43,6 +44,10 @@ function receive(msg: ServerMsg): void {
     folderWaiters.delete(msg.requestId);
     return;
   }
+  if (msg.t === "voice.preparing" || msg.t === "voice.ready" || msg.t === "voice.text" || msg.t === "voice.end") {
+    voiceListeners.get(msg.voiceId)?.(msg);
+    return;
+  }
   if (msg.t === "tutor.delta") {
     deltaBuf.push(msg);
     queueFlush();
@@ -75,8 +80,11 @@ export function startConnection(): void {
   connection.start({
     onMessage: receive,
     onState(state, { attempts }) {
-      // A folder answer can't arrive on a lost connection.
-      if (state !== "open") endFolderWaits();
+      // A folder answer or voice text can't arrive on a lost connection.
+      if (state !== "open") {
+        endFolderWaits();
+        endVoice();
+      }
       useStore.setState((s) => {
         const conn = { state, attempts, everOpen: s.conn.everOpen || state === "open" };
         if (state !== "waiting" || !s.creating) return { conn };
@@ -238,6 +246,26 @@ export function cancelFolderPick(): void {
 }
 /** Checks a folder path the student typed. Null if not connected. */
 export const checkFolder = (path: string) => askFolder({ t: "folder.check", path });
+
+// ---------------------------------------------------------------- voice typing
+
+const voiceListeners = new Map<string, (msg: VoiceMsg) => void>();
+
+function endVoice(): void {
+  for (const [voiceId, fn] of [...voiceListeners]) fn({ t: "voice.end", voiceId, error: VOICE_ERRORS.offline });
+  voiceListeners.clear();
+}
+
+/** Voice typing's line to the server (see lib/speech). */
+export const voiceLink: VoiceLink = {
+  send: (msg) => connection.send(msg),
+  subscribe(voiceId, fn) {
+    voiceListeners.set(voiceId, fn);
+    return () => {
+      if (voiceListeners.get(voiceId) === fn) voiceListeners.delete(voiceId);
+    };
+  },
+};
 
 /** Lock in the student's prediction for a board; the tutor hears it with their next message. */
 export function predict(boardKey: string, title: string, prediction: string): void {

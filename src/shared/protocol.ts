@@ -51,6 +51,11 @@ export interface Attachment {
   pages: number;
 }
 
+/** Voice typing audio: what the browser sends and the speech model expects. */
+export const VOICE_SAMPLE_RATE = 16_000;
+/** Most base64 characters in one voice.audio (a little over a second of audio). */
+export const MAX_VOICE_CHUNK = 48_000;
+
 /** A folder on the student's computer (usually a code project) shared with a chat's tutor. */
 export interface SharedFolder {
   /** Absolute path, as the server resolved it. */
@@ -134,7 +139,13 @@ export type ClientMsg =
   | { t: "review.check" }
   /** Ask for the cards due now (answered with review.cards). */
   | { t: "review.start" }
-  | { t: "review.grade"; cardId: string; rating: ReviewRating };
+  | { t: "review.grade"; cardId: string; rating: ReviewRating }
+  /** Voice typing: get the speech model ready (answered with voice.preparing, then voice.ready). */
+  | { t: "voice.start"; voiceId: string }
+  /** A piece of the student's speech: 16 kHz mono 16-bit little-endian PCM, base64. */
+  | { t: "voice.audio"; voiceId: string; pcm: string }
+  /** The mic is off: finish the last words, send the final voice.text, then voice.end. */
+  | { t: "voice.stop"; voiceId: string };
 
 // ---- server -> client ----
 export type ServerMsg =
@@ -152,6 +163,14 @@ export type ServerMsg =
   /** The folder the student picked or typed, or why not: cancelled, no picker on this system
    *  (type a path instead), or a problem with the folder. */
   | { t: "folder.result"; requestId: string; folder?: SharedFolder; cancelled?: boolean; noPicker?: boolean; error?: string }
+  /** The speech model is downloading (first use only). Bytes. */
+  | { t: "voice.preparing"; voiceId: string; done: number; total: number }
+  /** The speech model is loaded: start sending audio. */
+  | { t: "voice.ready"; voiceId: string }
+  /** Everything heard so far in this voice session, including words still being worked out. */
+  | { t: "voice.text"; voiceId: string; text: string }
+  /** The voice session is over; with a message for the student if it failed. */
+  | { t: "voice.end"; voiceId: string; error?: string }
   | { t: "error"; message: string; sessionId?: string };
 
 export const DEFAULT_TITLE = "New session";

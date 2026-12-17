@@ -1,5 +1,6 @@
 // <teachback> block: the student explains an idea to a confused classmate, in their own words.
 import { useId, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { MicButton, useVoiceInput } from "../chat/Voice";
 import type { InteractiveBlockProps } from "./types";
 import { BlockMessage, LockedSlip, Placeholder, isMac } from "./common";
 import { Md } from "./Md";
@@ -17,6 +18,8 @@ export function TeachBackBlock(props: InteractiveBlockProps) {
   const id = useId();
   const onSubmit = useRef(props.onSubmit);
   onSubmit.current = props.onSubmit;
+  const field = useRef<HTMLTextAreaElement>(null);
+  const voice = useVoiceInput(field, setText);
 
   if (sent) {
     return (
@@ -36,6 +39,7 @@ export function TeachBackBlock(props: InteractiveBlockProps) {
   const ready = words >= MIN_WORDS;
   const submit = () => {
     if (!ready) return;
+    voice.cancel();
     const result = formatTeachBackResult(tb, text);
     onSubmit.current(result);
     setSent({ display: result.display, text: text.trim() });
@@ -65,19 +69,23 @@ export function TeachBackBlock(props: InteractiveBlockProps) {
         Your explanation to {tb.to}
       </label>
       <textarea
+        ref={field}
         id={`${id}-text`}
         className="mb-textarea tb-text"
         rows={4}
         maxLength={4000}
-        placeholder={`Explain it to ${tb.to} in your own words…`}
+        placeholder={voice.hint ?? `Explain it to ${tb.to} in your own words…`}
         value={text}
         onChange={(e) => setText(e.target.value)}
         onKeyDown={onKey}
       />
       <div className="mb-actions">
-        <span className="mb-note" aria-live="polite">
-          {ready ? `${words} words` : words === 0 ? "A few sentences is plenty." : `${MIN_WORDS - words} more ${MIN_WORDS - words === 1 ? "word" : "words"} at least`}
-        </span>
+        <div className="mb-actions-left">
+          <MicButton voice={voice} className="mb-btn mb-mic" label />
+          <span className="mb-note" aria-live="polite">
+            {ready ? `${words} words` : words === 0 ? "A few sentences is plenty." : `${MIN_WORDS - words} more ${MIN_WORDS - words === 1 ? "word" : "words"} at least`}
+          </span>
+        </div>
         <button type="button" className="mb-btn mb-btn-primary" disabled={!ready} onClick={submit} title={`${isMac ? "⌘" : "Ctrl"} Enter`}>
           Explain to {tb.to}
         </button>

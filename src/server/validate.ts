@@ -1,6 +1,6 @@
 // Strict parsing of browser messages: unknown shapes are rejected, meta is whitelisted.
 import { LEARNING_PREFS, isLearningPref, normalizePrefs } from "../shared/prefs.js";
-import { EFFORT_OPTIONS, MAX_FOLDERS, MAX_PDF_PAGES, MAX_PHOTOS, MODEL_OPTIONS, type Attachment, type ClientMsg, type SharedFolder, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
+import { EFFORT_OPTIONS, MAX_FOLDERS, MAX_PDF_PAGES, MAX_PHOTOS, MAX_VOICE_CHUNK, MODEL_OPTIONS, type Attachment, type ClientMsg, type SharedFolder, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
 
 const MODELS = new Set<string>(MODEL_OPTIONS.map((m) => m.id));
 const EFFORTS = new Set<string>(EFFORT_OPTIONS.map((e) => e.id));
@@ -17,6 +17,8 @@ const MAX_FILES = 8;
 const MAX_PAGE_TEXT = 30_000;
 const MAX_PAGE_IMAGE = 4 * 1024 * 1024;
 const MAX_PATH = 1024;
+const BASE64 = /^[A-Za-z0-9+/]*={0,2}$/;
+
 /** Material ids name folders on disk: letters, digits and dashes only. */
 export const MATERIAL_ID = /^[A-Za-z0-9-]{8,64}$/;
 
@@ -132,6 +134,13 @@ export function parseClientMsg(raw: string): Result {
       return { ok: true, msg: { t: v.t, requestId: v.requestId } };
     case "folder.cancel":
       return { ok: true, msg: { t: v.t } };
+    case "voice.start":
+    case "voice.stop":
+      if (!id(v.voiceId)) return bad;
+      return { ok: true, msg: { t: v.t, voiceId: v.voiceId } };
+    case "voice.audio":
+      if (!id(v.voiceId) || !str(v.pcm, MAX_VOICE_CHUNK) || !BASE64.test(v.pcm)) return bad;
+      return { ok: true, msg: { t: v.t, voiceId: v.voiceId, pcm: v.pcm } };
     case "folder.check":
       if (!id(v.requestId) || !str(v.path, MAX_PATH)) return bad;
       return { ok: true, msg: { t: v.t, requestId: v.requestId, path: v.path } };

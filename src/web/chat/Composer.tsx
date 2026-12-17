@@ -13,6 +13,7 @@ import { AttachMenu, AttachmentTray, useAttachments } from "./Attachments";
 import { composerBridge, isEditable } from "./composer-bridge";
 import { CloseIcon, SendIcon, StopIcon } from "./icons";
 import { SettingsPicker, SuggestionLine, useSuggestion } from "./Settings";
+import { MicButton, useVoiceInput } from "./Voice";
 
 const MAX_HEIGHT = 240;
 const fieldSizing = typeof CSS !== "undefined" && CSS.supports?.("field-sizing", "content");
@@ -84,6 +85,10 @@ export function Composer() {
   const lastDone = useStore((s) => s.lastDone?.n ?? 0);
   const { suggestion, dismiss } = useSuggestion(probe, settings, MID_SESSION_KINDS);
   const attach = useAttachments();
+  const voice = useVoiceInput(ref, (value) => {
+    if (ref.current) ref.current.value = value;
+    onInput();
+  });
   const canSend = (hasText || attach.items.length > 0) && !attach.reading && connected && !loading;
 
   const submit = () => {
@@ -93,6 +98,7 @@ export function Composer() {
     if ((!text && !attach.items.length) || attach.reading || busy || !connected || loading) return;
     const meta = attach.toMeta();
     if (meta === null) return;
+    voice.cancel();
     if (sendMessage(text, meta)) {
       reset();
       attach.clear();
@@ -121,7 +127,7 @@ export function Composer() {
     ref.current?.focus({ preventScroll: true });
   }, [lastDone]);
 
-  const placeholder = !connected ? "Reconnecting…" : loading ? "Opening chat…" : "Your answer, or a question";
+  const placeholder = voice.hint ?? (!connected ? "Reconnecting…" : loading ? "Opening chat…" : "Your answer, or a question");
 
   return (
     <div className="composer-wrap">
@@ -151,6 +157,7 @@ export function Composer() {
             }
           }}
         />
+        <MicButton voice={voice} />
         {busy ? (
           <button type="button" className="composer-action stop" onClick={interrupt} aria-label="Stop the reply (Esc)" title="Stop (Esc)">
             <StopIcon />

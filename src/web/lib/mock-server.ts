@@ -228,6 +228,12 @@ class MockSocket implements SocketLike {
         this.picking = { timer, requestId };
         return;
       }
+      case "voice.start":
+        this.emit({ t: "voice.end", voiceId: msg.voiceId, error: "Voice typing needs the real Maestro server; the mock doesn't have it." });
+        return;
+      case "voice.audio":
+      case "voice.stop":
+        return;
       case "folder.cancel":
         if (this.picking) {
           clearTimeout(this.picking.timer);
