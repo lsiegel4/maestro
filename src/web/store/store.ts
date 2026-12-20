@@ -16,7 +16,7 @@ import {
   type SessionSummary,
 } from "../../shared/protocol";
 import { normalizePrefs, type LearningPref } from "../../shared/prefs";
-import type { ReviewCard } from "../../shared/review";
+import type { CardGroup, CardInfo, ReviewCard } from "../../shared/review";
 import type { ConnState } from "../lib/socket";
 import { load } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
@@ -68,6 +68,12 @@ export interface State {
   review: { due: number; total: number; nextDue: number | null } | null;
   /** The cards of a review sitting in progress (null when not reviewing). */
   reviewCards: ReviewCard[] | null;
+  /** The Cards screen shows in place of the start screen. */
+  cardsOpen: boolean;
+  /** Every card, paused topics (topicKey) and saved groups, for the Cards screen (null until loaded). */
+  deck: { cards: CardInfo[]; paused: string[]; groups: CardGroup[] } | null;
+  /** A practice round in progress (round tells rounds apart): practice never moves the review schedule. */
+  practice: { cards: ReviewCard[]; round: number } | null;
   /** Predictions the student locked in before seeing a board, by board key. */
   predictions: Record<string, string>;
   /** Interface notes for the tutor (a prediction, board settings), sent with the next message. */
@@ -108,6 +114,9 @@ export function initialState(): State {
     more: normalizePrefs(load<unknown>(MORE_KEY, [])),
     review: null,
     reviewCards: null,
+    cardsOpen: false,
+    deck: null,
+    practice: null,
     predictions: {},
     notes: {},
     lastDone: null,
@@ -258,6 +267,9 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
 
     case "review.cards":
       return { reviewCards: msg.cards };
+
+    case "cards.list":
+      return { deck: { cards: msg.cards, paused: msg.paused, groups: msg.groups } };
 
     case "folder.result":
     case "voice.preparing":

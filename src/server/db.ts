@@ -1,7 +1,7 @@
 // Local persistence with Node's built-in SQLite (WAL mode). One file at ~/.maestro/maestro.db.
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
-import type { ReviewCard } from "../shared/review.js";
+import { topicKey, type CardGroup, type CardInfo, type ReviewCard } from "../shared/review.js";
 import type { ChatMessage, Effort, MessageMeta, MessageStatus, ModelId, ProviderId, SessionSummary } from "../shared/protocol.js";
 
 // node:sqlite prints an ExperimentalWarning when it loads. Hide that one warning only, then
@@ -46,6 +46,20 @@ interface RawMessage {
   created_at: number;
 }
 
+/** Cards outlive the chat that made it: deleting the chat only clears session_id. */
+const cardsTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
+  id TEXT PRIMARY KEY,
+  session_id TEXT REFERENCES sessions(id) ON DELETE SET NULL,
+  topic TEXT NOT NULL,
+  front TEXT NOT NULL,
+  back TEXT NOT NULL,
+  state TEXT NOT NULL,
+  due INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_rating INTEGER,
+  UNIQUE (session_id, front)
+);`;
+
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS sessions (
   id TEXT PRIMARY KEY,
@@ -69,18 +83,20 @@ CREATE TABLE IF NOT EXISTS messages (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, created_at);
-CREATE TABLE IF NOT EXISTS cards (
-  id TEXT PRIMARY KEY,
-  session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
-  topic TEXT NOT NULL,
-  front TEXT NOT NULL,
-  back TEXT NOT NULL,
-  state TEXT NOT NULL,
-  due INTEGER NOT NULL,
-  created_at INTEGER NOT NULL,
-  UNIQUE (session_id, front)
-);
+${cardsTable("cards")}
 CREATE INDEX IF NOT EXISTS cards_by_due ON cards(due);
+-- Topics the student is done with (topicKey): their cards stay but leave the warm-up review.
+CREATE TABLE IF NOT EXISTS paused_topics (
+  topic TEXT PRIMARY KEY,
+  paused_at INTEGER NOT NULL
+);
+-- Topics saved to practice together; topics is a JSON array of names.
+CREATE TABLE IF NOT EXISTS card_groups (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  topics TEXT NOT NULL,
+  created_at INTEGER NOT NULL
+);
 `;
 
 function toSession(r: RawSession): SessionRow {
@@ -126,6 +142,31 @@ export class Store {
     // Added after v1: the student's latest review rating (1 = forgot), for the tutor's summary.
     const cardCols = this.db.prepare("PRAGMA table_info(cards)").all() as { name: string }[];
     if (!cardCols.some((c) => c.name === "last_rating")) this.db.exec("ALTER TABLE cards ADD COLUMN last_rating INTEGER");
+    // Before cards outlived their chat, deleting a chat deleted its cards (ON DELETE CASCADE).
+    const keys = this.db.prepare("PRAGMA foreign_key_list(cards)").all() as { on_delete: string }[];
+    if (keys.some((k) => k.on_delete === "CASCADE")) this.rebuildCards();
+  }
+
+  /** SQLite can't change a foreign key in place: copy the cards into a table with the new one. */
+  private rebuildCards(): void {
+    this.db.exec("PRAGMA foreign_keys = OFF");
+    try {
+      this.db.exec("BEGIN");
+      this.db.exec(cardsTable("cards_new"));
+      this.db.exec(
+        `INSERT INTO cards_new (id, session_id, topic, front, back, state, due, created_at, last_rating)
+         SELECT id, session_id, topic, front, back, state, due, created_at, last_rating FROM cards`,
+      );
+      this.db.exec("DROP TABLE cards");
+      this.db.exec("ALTER TABLE cards_new RENAME TO cards");
+      this.db.exec("CREATE INDEX IF NOT EXISTS cards_by_due ON cards(due)");
+      this.db.exec("COMMIT");
+    } catch (err) {
+      this.db.exec("ROLLBACK");
+      throw err;
+    } finally {
+      this.db.exec("PRAGMA foreign_keys = ON");
+    }
   }
 
   close(): void {
@@ -163,8 +204,8 @@ export class Store {
     this.db.prepare(`UPDATE sessions SET ${cols.join(", ")} WHERE id = ?`).run(...vals, id);
   }
 
+  /** Deletes the chat and its messages; its cards stay (see cardsTable). */
   deleteSession(id: string): void {
-    this.db.prepare("DELETE FROM cards WHERE session_id = ?").run(id);
     this.db.prepare("DELETE FROM messages WHERE session_id = ?").run(id);
     this.db.prepare("DELETE FROM sessions WHERE id = ?").run(id);
   }
@@ -197,11 +238,11 @@ export class Store {
     return Number(r.changes) > 0;
   }
 
-  /** Cards due by `now`, most overdue first. */
+  /** Cards due by `now`, most overdue first, leaving out paused topics. */
   dueCards(now: number, limit: number): ReviewCard[] {
-    return this.db
-      .prepare("SELECT id, topic, front, back FROM cards WHERE due <= ? ORDER BY due LIMIT ?")
-      .all(now, limit) as unknown as ReviewCard[];
+    const paused = this.pausedSet();
+    const rows = this.db.prepare("SELECT id, topic, front, back FROM cards WHERE due <= ? ORDER BY due").all(now) as unknown as ReviewCard[];
+    return rows.filter((c) => !paused.has(topicKey(c.topic))).slice(0, limit);
   }
 
   cardState(id: string): string | undefined {
@@ -213,18 +254,78 @@ export class Store {
     this.db.prepare("UPDATE cards SET state = ?, due = ?, last_rating = ? WHERE id = ?").run(state, due, rating ?? null, id);
   }
 
-  /** Cards the student marked "Forgot" at their latest review, oldest first. */
-  forgottenCards(): { sessionId: string; topic: string; front: string }[] {
-    return this.db
+  /** Cards the student marked "Forgot" at their latest review, oldest first (not paused topics). */
+  forgottenCards(): { sessionId: string | null; topic: string; front: string }[] {
+    const paused = this.pausedSet();
+    const rows = this.db
       .prepare("SELECT session_id AS sessionId, topic, front FROM cards WHERE last_rating = 1 ORDER BY created_at")
-      .all() as unknown as { sessionId: string; topic: string; front: string }[];
+      .all() as unknown as { sessionId: string | null; topic: string; front: string }[];
+    return rows.filter((c) => !paused.has(topicKey(c.topic)));
   }
 
+  /** The warm-up queue: paused topics don't count. */
   reviewCounts(now: number): { due: number; total: number; nextDue: number | null } {
-    const r = this.db
-      .prepare("SELECT COUNT(*) AS total, SUM(due <= ?) AS due, MIN(CASE WHEN due > ? THEN due END) AS next FROM cards")
-      .get(now, now) as { total: number; due: number | null; next: number | null };
-    return { due: Number(r.due ?? 0), total: Number(r.total), nextDue: r.next == null ? null : Number(r.next) };
+    const paused = this.pausedSet();
+    const rows = this.db.prepare("SELECT topic, due FROM cards").all() as { topic: string; due: number }[];
+    let due = 0;
+    let total = 0;
+    let nextDue: number | null = null;
+    for (const r of rows) {
+      if (paused.has(topicKey(r.topic))) continue;
+      total++;
+      if (r.due <= now) due++;
+      else if (nextDue === null || r.due < nextDue) nextDue = r.due;
+    }
+    return { due, total, nextDue };
+  }
+
+  /** Every card for the Cards screen, oldest first. */
+  allCards(): CardInfo[] {
+    const rows = this.db
+      .prepare("SELECT id, topic, front, back, due, last_rating FROM cards ORDER BY created_at, rowid")
+      .all() as { id: string; topic: string; front: string; back: string; due: number; last_rating: number | null }[];
+    return rows.map((r) => ({ id: r.id, topic: r.topic, front: r.front, back: r.back, due: r.due, forgot: r.last_rating === 1 }));
+  }
+
+  /** New wording; the schedule stays. False if the chat already has a card with that question. */
+  editCard(id: string, front: string, back: string): boolean {
+    try {
+      this.db.prepare("UPDATE cards SET front = ?, back = ? WHERE id = ?").run(front, back, id);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  deleteCard(id: string): void {
+    this.db.prepare("DELETE FROM cards WHERE id = ?").run(id);
+  }
+
+  /** Paused topics, as topicKey. */
+  pausedTopics(): string[] {
+    return (this.db.prepare("SELECT topic FROM paused_topics ORDER BY paused_at").all() as { topic: string }[]).map((r) => r.topic);
+  }
+
+  private pausedSet(): Set<string> {
+    return new Set(this.pausedTopics());
+  }
+
+  setTopicPaused(topic: string, paused: boolean, now: number): void {
+    if (paused) this.db.prepare("INSERT OR IGNORE INTO paused_topics (topic, paused_at) VALUES (?, ?)").run(topicKey(topic), now);
+    else this.db.prepare("DELETE FROM paused_topics WHERE topic = ?").run(topicKey(topic));
+  }
+
+  groups(): CardGroup[] {
+    const rows = this.db.prepare("SELECT id, name, topics FROM card_groups ORDER BY created_at, rowid").all() as { id: string; name: string; topics: string }[];
+    return rows.map((r) => ({ id: r.id, name: r.name, topics: JSON.parse(r.topics) as string[] }));
+  }
+
+  saveGroup(g: CardGroup & { createdAt: number }): void {
+    this.db.prepare("INSERT INTO card_groups (id, name, topics, created_at) VALUES (?, ?, ?, ?)").run(g.id, g.name, JSON.stringify(g.topics), g.createdAt);
+  }
+
+  deleteGroup(id: string): void {
+    this.db.prepare("DELETE FROM card_groups WHERE id = ?").run(id);
   }
 
   userMessageCount(sessionId: string): number {

@@ -1,5 +1,6 @@
 // Strict parsing of browser messages: unknown shapes are rejected, meta is whitelisted.
 import { LEARNING_PREFS, isLearningPref, normalizePrefs } from "../shared/prefs.js";
+import { MAX_FIELD, MAX_GROUP_NAME, MAX_GROUP_TOPICS, MAX_TOPIC, topicKey } from "../shared/review.js";
 import { EFFORT_OPTIONS, MAX_FOLDERS, MAX_PDF_PAGES, MAX_PHOTOS, MAX_VOICE_CHUNK, MODEL_OPTIONS, type Attachment, type ClientMsg, type SharedFolder, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
 
 const MODELS = new Set<string>(MODEL_OPTIONS.map((m) => m.id));
@@ -31,6 +32,8 @@ const id = (v: unknown): v is string => typeof v === "string" && v.length > 0 &&
 const optModel = (v: unknown) => v === undefined || (typeof v === "string" && MODELS.has(v));
 const optEffort = (v: unknown) => v === undefined || (typeof v === "string" && EFFORTS.has(v));
 const pageCount = (v: unknown) => Number.isInteger(v) && (v as number) >= 1 && (v as number) <= MAX_PDF_PAGES;
+/** Non-blank text up to max characters. */
+const filled = (v: unknown, max: number): v is string => str(v, max) && v.trim().length > 0;
 /** Something to send: text, a sketch, photos, a PDF or a folder. */
 const hasContent = (text: string, meta?: MessageMeta) => !!(text.trim() || meta?.image || meta?.images?.length || meta?.files?.length || meta?.folders?.length);
 
@@ -119,6 +122,30 @@ export function parseClientMsg(raw: string): Result {
     case "review.grade":
       if (!id(v.cardId) || (v.rating !== 1 && v.rating !== 2 && v.rating !== 3)) return bad;
       return { ok: true, msg: { t: v.t, cardId: v.cardId, rating: v.rating } };
+    case "cards.list":
+      return { ok: true, msg: { t: v.t } };
+    case "card.edit":
+      if (!id(v.cardId) || !filled(v.front, MAX_FIELD) || !filled(v.back, MAX_FIELD)) return bad;
+      return { ok: true, msg: { t: v.t, cardId: v.cardId, front: v.front.trim(), back: v.back.trim() } };
+    case "card.delete":
+      if (!id(v.cardId)) return bad;
+      return { ok: true, msg: { t: v.t, cardId: v.cardId } };
+    case "topic.pause":
+      if (!filled(v.topic, MAX_TOPIC) || typeof v.paused !== "boolean") return bad;
+      return { ok: true, msg: { t: v.t, topic: v.topic, paused: v.paused } };
+    case "group.save": {
+      if (!filled(v.name, MAX_GROUP_NAME) || !Array.isArray(v.topics) || v.topics.length > MAX_GROUP_TOPICS) return bad;
+      const topics: string[] = [];
+      for (const t of v.topics) {
+        if (!filled(t, MAX_TOPIC)) return bad;
+        if (!topics.some((x) => topicKey(x) === topicKey(t))) topics.push(t.trim());
+      }
+      if (!topics.length) return bad;
+      return { ok: true, msg: { t: v.t, name: v.name.trim(), topics } };
+    }
+    case "group.delete":
+      if (!id(v.groupId)) return bad;
+      return { ok: true, msg: { t: v.t, groupId: v.groupId } };
     case "prefs.set":
       if (!Array.isArray(v.more) || v.more.length > LEARNING_PREFS.length || !v.more.every(isLearningPref)) return bad;
       return { ok: true, msg: { t: v.t, more: normalizePrefs(v.more) } };

@@ -7,7 +7,7 @@
 
 import type { ChatMessage, ClientMsg, ProviderStatus, ServerMsg, SessionSummary } from "../../shared/protocol";
 import { MODEL_OPTIONS } from "../../shared/protocol";
-import type { ReviewCard } from "../../shared/review";
+import { topicKey, type CardGroup, type ReviewCard } from "../../shared/review";
 import { setSocketFactory, type SocketLike } from "./socket";
 
 const REPLIES = [
@@ -128,6 +128,12 @@ class MockSocket implements SocketLike {
     { id: "k2", topic: "How recursion works", front: "What must each recursive call do to its input?", back: "Move it closer to the base case, or it never gets there." },
     { id: "k3", topic: "Spanish preterite vs. imperfect", front: "“Cuando era niño, ___ (jugar) al fútbol.” Which tense, and why?", back: "Imperfect (jugaba): a habit in the past, with no clear start or end." },
   ];
+  private deck = { cards: [] as ReviewCard[], paused: [] as string[], groups: [] as CardGroup[] };
+  private cardsList(): ServerMsg {
+    if (!this.deck.cards.length) this.deck.cards = this.cards.slice();
+    const due = Date.now();
+    return { t: "cards.list", cards: this.deck.cards.map((c) => ({ ...c, due, forgot: c.id === "k2" })), paused: this.deck.paused, groups: this.deck.groups };
+  }
   private reviewStatus(): ServerMsg {
     return { t: "review.status", due: this.cards.length, total: 3, nextDue: this.cards.length ? null : Date.now() + 86_400_000 };
   }
@@ -167,6 +173,25 @@ class MockSocket implements SocketLike {
       case "review.grade":
         this.cards = this.cards.filter((c) => c.id !== msg.cardId);
         return this.emit(this.reviewStatus());
+      case "cards.list":
+        return this.emit(this.cardsList());
+      case "card.edit":
+        this.deck.cards = this.deck.cards.map((c) => (c.id === msg.cardId ? { ...c, front: msg.front, back: msg.back } : c));
+        return this.emit(this.cardsList());
+      case "card.delete":
+        this.deck.cards = this.deck.cards.filter((c) => c.id !== msg.cardId);
+        return this.emit(this.cardsList());
+      case "topic.pause": {
+        const key = topicKey(msg.topic);
+        this.deck.paused = msg.paused ? [...this.deck.paused, key] : this.deck.paused.filter((k) => k !== key);
+        return this.emit(this.cardsList());
+      }
+      case "group.save":
+        this.deck.groups = [...this.deck.groups, { id: `g${++this.seq}`, name: msg.name, topics: msg.topics }];
+        return this.emit(this.cardsList());
+      case "group.delete":
+        this.deck.groups = this.deck.groups.filter((g) => g.id !== msg.groupId);
+        return this.emit(this.cardsList());
       case "provider.login":
         // Pretend the browser sign-in takes a couple of seconds.
         this.emit({ t: "providers", providers: [{ ...provider(this.mode, false), signingIn: true, signInUrl: "https://claude.ai/" }] });

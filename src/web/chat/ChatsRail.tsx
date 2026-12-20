@@ -2,15 +2,16 @@ import { memo, useEffect, useRef, useState } from "react";
 import { LEARNING_PREFS } from "../../shared/prefs";
 import type { SessionSummary } from "../../shared/protocol";
 import { relativeTime } from "../lib/time";
-import { deleteSession, newChat, openSession, toggleMore } from "../store/actions";
+import { deleteSession, newChat, openCards, openSession, toggleMore } from "../store/actions";
 import { useStore } from "../store/store";
 import { useNow } from "./hooks";
-import { CheckIcon, PlusIcon, TrashIcon } from "./icons";
+import { CardsIcon, CheckIcon, PlusIcon, TrashIcon } from "./icons";
 
 export function ChatsRail({ onNavigate }: { onNavigate(): void }) {
   const sessions = useStore((s) => s.sessions);
   const loaded = useStore((s) => s.sessionsLoaded);
   const currentId = useStore((s) => s.currentId);
+  const cardsOpen = useStore((s) => s.cardsOpen);
   const now = useNow(60_000);
 
   return (
@@ -27,6 +28,17 @@ export function ChatsRail({ onNavigate }: { onNavigate(): void }) {
         }}
       >
         <PlusIcon /> New chat
+      </button>
+      <button
+        type="button"
+        className="rail-cards"
+        aria-current={cardsOpen ? "page" : undefined}
+        onClick={() => {
+          openCards();
+          onNavigate();
+        }}
+      >
+        <CardsIcon /> Cards
       </button>
       {loaded && sessions.length === 0 ? (
         <p className="rail-empty">Your chats will show up here.</p>

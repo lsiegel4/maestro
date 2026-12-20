@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -77,7 +78,7 @@ describe("review cards", () => {
   const add = (id: string, front: string, now = 5000) =>
     store.addCard({ id, sessionId: "s1", topic: "Buoyancy", front, back: "less dense", ...newCardState(now), createdAt: now });
 
-  it("adds new cards due the next study day, skips repeats in a chat, and cascades with the chat", () => {
+  it("adds new cards due the next study day, skips repeats in a chat, and keeps them when the chat goes", () => {
     store.createSession(session("s1", 1));
     expect(add("c1", "Why does ice float?")).toBe(true);
     expect(add("c2", "Why does ice float?")).toBe(false);
@@ -87,7 +88,68 @@ describe("review cards", () => {
     expect(store.reviewCounts(tomorrow)).toEqual({ due: 2, total: 2, nextDue: null });
     expect(store.dueCards(tomorrow, 1).map((c) => c.id)).toHaveLength(1);
     store.deleteSession("s1");
-    expect(store.reviewCounts(tomorrow)).toEqual({ due: 0, total: 0, nextDue: null });
+    expect(store.reviewCounts(tomorrow)).toEqual({ due: 2, total: 2, nextDue: null });
+    expect(store.allCards().map((c) => c.front)).toEqual(["Why does ice float?", "What is density?"]);
+    expect(store.forgottenCards()).toEqual([]);
+  });
+
+  it("moves cards from an older database to the keep-when-the-chat-goes table", () => {
+    store.close();
+    const old = new DatabaseSync(dbPath());
+    old.exec("DROP TABLE cards");
+    old.exec(`CREATE TABLE cards (
+      id TEXT PRIMARY KEY, session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      topic TEXT NOT NULL, front TEXT NOT NULL, back TEXT NOT NULL, state TEXT NOT NULL,
+      due INTEGER NOT NULL, created_at INTEGER NOT NULL, UNIQUE (session_id, front))`);
+    old.close();
+    store = new Store(dbPath());
+    store.createSession(session("s1", 1));
+    add("c1", "Why does ice float?");
+    store.updateCard("c1", store.cardState("c1")!, 7, 1);
+    store.close();
+    store = new Store(dbPath());
+    store.deleteSession("s1");
+    expect(store.allCards()).toEqual([{ id: "c1", topic: "Buoyancy", front: "Why does ice float?", back: "less dense", due: 7, forgot: true }]);
+    expect(store.dueCards(10, 8).map((c) => c.id)).toEqual(["c1"]);
+  });
+
+  it("leaves a paused topic out of the warm-up, whatever its case, until it comes back", () => {
+    store.createSession(session("s1", 1));
+    add("c1", "Q1");
+    store.addCard({ id: "c2", sessionId: "s1", topic: "Recursion", front: "Q2", back: "A", ...newCardState(5000), createdAt: 5000 });
+    store.updateCard("c1", store.cardState("c1")!, 100, 1);
+    const later = firstDue(5000);
+    store.setTopicPaused("  buoyancy ", true, 9);
+    expect(store.pausedTopics()).toEqual(["buoyancy"]);
+    expect(store.dueCards(later, 8).map((c) => c.id)).toEqual(["c2"]);
+    expect(store.reviewCounts(later)).toEqual({ due: 1, total: 1, nextDue: null });
+    expect(store.forgottenCards()).toEqual([]);
+    expect(store.allCards()).toHaveLength(2);
+    store.setTopicPaused("Buoyancy", false, 10);
+    expect(store.dueCards(later, 8).map((c) => c.id)).toEqual(["c1", "c2"]);
+  });
+
+  it("edits a card's wording without moving it, and deletes one card", () => {
+    store.createSession(session("s1", 1));
+    add("c1", "Q1");
+    add("c2", "Q2");
+    const due = store.allCards()[0]!.due;
+    expect(store.editCard("c1", "New question?", "New answer.")).toBe(true);
+    expect(store.allCards()[0]).toMatchObject({ front: "New question?", back: "New answer.", due });
+    expect(store.editCard("c1", "Q2", "same question as c2")).toBe(false);
+    store.deleteCard("c2");
+    expect(store.allCards().map((c) => c.id)).toEqual(["c1"]);
+  });
+
+  it("saves and deletes groups of topics", () => {
+    store.saveGroup({ id: "g1", name: "Exam 1", topics: ["Recursion", "Big-O"], createdAt: 1 });
+    store.saveGroup({ id: "g2", name: "Wine", topics: ["Wine basics"], createdAt: 2 });
+    expect(store.groups()).toEqual([
+      { id: "g1", name: "Exam 1", topics: ["Recursion", "Big-O"] },
+      { id: "g2", name: "Wine", topics: ["Wine basics"] },
+    ]);
+    store.deleteGroup("g1");
+    expect(store.groups().map((g) => g.id)).toEqual(["g2"]);
   });
 
   it("starts a new study day at 4 a.m. local time", () => {
