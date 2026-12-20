@@ -2,7 +2,7 @@
 // One socket per browser tab at ws://127.0.0.1:<port>/ws, JSON text frames.
 
 import type { LearningPref } from "./prefs.js";
-import type { ReviewCard, ReviewRating } from "./review.js";
+import type { CardGroup, CardInfo, ReviewCard, ReviewRating } from "./review.js";
 
 export type ProviderId = "claude-code";
 export type ModelId = "haiku" | "sonnet" | "opus";
@@ -140,6 +140,16 @@ export type ClientMsg =
   /** Ask for the cards due now (answered with review.cards). */
   | { t: "review.start" }
   | { t: "review.grade"; cardId: string; rating: ReviewRating }
+  /** Ask for every card, paused topics and saved groups (answered with cards.list). */
+  | { t: "cards.list" }
+  /** Fix a card's wording; its place in the review schedule stays. */
+  | { t: "card.edit"; cardId: string; front: string; back: string }
+  | { t: "card.delete"; cardId: string }
+  /** "Done with this topic": its cards leave the warm-up review but are kept. paused: false brings them back. */
+  | { t: "topic.pause"; topic: string; paused: boolean }
+  /** Save topics the student picked as a group to practice together. */
+  | { t: "group.save"; name: string; topics: string[] }
+  | { t: "group.delete"; groupId: string }
   /** Voice typing: get the speech model ready (answered with voice.preparing, then voice.ready). */
   | { t: "voice.start"; voiceId: string }
   /** A piece of the student's speech: 16 kHz mono 16-bit little-endian PCM, base64. */
@@ -160,6 +170,8 @@ export type ServerMsg =
   | { t: "tutor.done"; sessionId: string; messageId: string; status: MessageStatus; error?: string; timing?: TurnTiming }
   | { t: "review.status"; due: number; total: number; nextDue: number | null }
   | { t: "review.cards"; cards: ReviewCard[] }
+  /** Every card, oldest first; paused topics (as topicKey); saved groups. Sent to every tab after a change. */
+  | { t: "cards.list"; cards: CardInfo[]; paused: string[]; groups: CardGroup[] }
   /** The folder the student picked or typed, or why not: cancelled, no picker on this system
    *  (type a path instead), or a problem with the folder. */
   | { t: "folder.result"; requestId: string; folder?: SharedFolder; cancelled?: boolean; noPicker?: boolean; error?: string }

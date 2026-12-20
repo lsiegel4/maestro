@@ -7,6 +7,24 @@ export interface ReviewCard {
   back: string;
 }
 
+/** A card as the Cards screen lists it. */
+export interface CardInfo extends ReviewCard {
+  /** When it next comes up in the warm-up review. */
+  due: number;
+  /** Marked "Forgot" at its latest review. */
+  forgot: boolean;
+}
+
+/** A set of topics the student saved to practice together. */
+export interface CardGroup {
+  id: string;
+  name: string;
+  topics: string[];
+}
+
+/** Topics match whatever their case or spacing, so two chats on "Recursion" share one group. */
+export const topicKey = (topic: string): string => topic.trim().toLowerCase();
+
 /** Student's self-grade after seeing the answer: forgot, hard, got it. */
 export type ReviewRating = 1 | 2 | 3;
 
@@ -19,7 +37,10 @@ export const REVIEW_RATINGS: { rating: ReviewRating; label: string }[] = [
 /** Cards in one review sitting: about a minute and a half. */
 export const REVIEW_BATCH = 8;
 
-const MAX_FIELD = 500;
+export const MAX_FIELD = 500;
+export const MAX_TOPIC = 200; // a topic falls back to the chat title (up to 200)
+export const MAX_GROUP_NAME = 60;
+export const MAX_GROUP_TOPICS = 50;
 
 /**
  * The body of a <remember> block: "Q: ..." then "A: ..." lines, one pair per card.

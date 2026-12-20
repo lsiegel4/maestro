@@ -5,6 +5,7 @@ import { Composer } from "./chat/Composer";
 import { Header } from "./chat/Header";
 import { MID_QUERY, NARROW_QUERY, useMediaQuery } from "./chat/hooks";
 import { Connecting, Onboarding } from "./chat/Onboarding";
+import { CardsScreen } from "./chat/CardsScreen";
 import { StartScreen } from "./chat/StartScreen";
 import { describeReply, Transcript } from "./chat/Transcript";
 import { loadMath } from "./lib/math";
@@ -42,6 +43,7 @@ function Shell() {
   const [wideRail, setWideRail] = useState(() => load<boolean>(RAIL_KEY, true));
   const [narrowRail, setNarrowRail] = useState(false);
   const inSession = useStore((s) => !!s.currentId || !!s.creating);
+  const cardsOpen = useStore((s) => s.cardsOpen);
   const hasBoard = useStore(selectHasBoard);
   const boardShown = inSession && hasBoard;
 
@@ -102,6 +104,8 @@ function Shell() {
               <Transcript />
               <Composer />
             </section>
+          ) : cardsOpen ? (
+            <CardsScreen />
           ) : (
             <StartScreen />
           )}

@@ -232,6 +232,23 @@ export class MaestroService {
         this.store.updateCard(msg.cardId, next.state, next.due, msg.rating);
         return this.opts.broadcast(this.reviewStatus());
       }
+      case "cards.list":
+        return reply(this.cardsList());
+      case "card.edit":
+        this.store.editCard(msg.cardId, msg.front, msg.back);
+        return this.cardsChanged();
+      case "card.delete":
+        this.store.deleteCard(msg.cardId);
+        return this.cardsChanged();
+      case "topic.pause":
+        this.store.setTopicPaused(msg.topic, msg.paused, Date.now());
+        return this.cardsChanged();
+      case "group.save":
+        this.store.saveGroup({ id: randomUUID(), name: msg.name, topics: msg.topics, createdAt: Date.now() });
+        return this.cardsChanged();
+      case "group.delete":
+        this.store.deleteGroup(msg.groupId);
+        return this.cardsChanged();
     }
   }
 
@@ -343,6 +360,16 @@ export class MaestroService {
     return { t: "review.status", ...this.store.reviewCounts(Date.now()) };
   }
 
+  private cardsList(): ServerMsg {
+    return { t: "cards.list", cards: this.store.allCards(), paused: this.store.pausedTopics(), groups: this.store.groups() };
+  }
+
+  /** Every tab sees the change; the warm-up counts may have moved too. */
+  private cardsChanged(): void {
+    this.opts.broadcast(this.cardsList());
+    this.opts.broadcast(this.reviewStatus());
+  }
+
   /** Files the recall cards from a finished reply's <remember> blocks into the review queue. */
   private saveCards(sessionId: string, text: string, title: string): void {
     const now = Date.now();
@@ -351,7 +378,11 @@ export class MaestroService {
       if (seg.kind !== "block" || seg.tag !== "remember" || !seg.closed || seg.truncated) continue;
       const topic = (typeof seg.attrs.topic === "string" ? seg.attrs.topic.trim().slice(0, 120) : "") || title;
       for (const c of parseRememberCards(seg.body)) {
-        if (this.store.addCard({ id: randomUUID(), sessionId, topic, ...c, ...newCardState(now), createdAt: now })) added++;
+        if (this.store.addCard({ id: randomUUID(), sessionId, topic, ...c, ...newCardState(now), createdAt: now })) {
+          added++;
+          // Studying a topic again brings it back from "done".
+          this.store.setTopicPaused(topic, false, now);
+        }
       }
     }
     if (added) this.opts.broadcast(this.reviewStatus());

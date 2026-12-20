@@ -60,9 +60,10 @@ export function collectHistory(store: Store, excludeSessionId?: string): TopicHi
     }
   }
   for (const c of store.forgottenCards()) {
-    const s = sessions.get(c.sessionId);
+    // A card whose chat was deleted has no chat to date it by: leave it out.
+    const s = c.sessionId ? sessions.get(c.sessionId) : undefined;
     if (!s) continue;
-    const t = entry(topicOf.get(c.sessionId) ?? c.topic, s.updatedAt);
+    const t = entry(topicOf.get(s.id) ?? c.topic, s.updatedAt);
     if (t.forgot.length < MAX_FORGOT) t.forgot.push(c.front.length > MAX_FRONT ? `${c.front.slice(0, MAX_FRONT - 1)}…` : c.front);
   }
   return [...topics.values()].sort((a, b) => b.at - a.at);

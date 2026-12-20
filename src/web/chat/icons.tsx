@@ -67,6 +67,13 @@ export const CheckIcon = () => (
   </Icon>
 );
 
+export const CardsIcon = () => (
+  <Icon size={18}>
+    <rect x="3" y="6" width="11" height="10" rx="1.5" />
+    <path d="M6 3.5h9.5A1.5 1.5 0 0 1 17 5v8" />
+  </Icon>
+);
+
 export const ChevronIcon = () => (
   <Icon size={16}>
     <path d="M6 8l4 4 4-4" />

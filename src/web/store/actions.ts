@@ -9,7 +9,7 @@ import { load, save } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
 import { lastMessage } from "./derive";
 import { normalizePrefs, type LearningPref } from "../../shared/prefs";
-import type { ReviewRating } from "../../shared/review";
+import { topicKey, type ReviewCard, type ReviewRating } from "../../shared/review";
 import { applyDeltas, dispatch, makeNotice, MORE_KEY, SETTINGS_KEY, useStore, type Pending, type Retry } from "./store";
 
 const LAST_SESSION_KEY = "maestro.lastSession";
@@ -139,6 +139,8 @@ export function openSession(id: string): void {
   const s = useStore.getState();
   if (s.currentId === id && !s.loading) return;
   useStore.setState({
+    cardsOpen: false,
+    practice: null,
     currentId: id,
     creating: null,
     loading: true,
@@ -155,6 +157,8 @@ export function openSession(id: string): void {
 
 export function newChat(): void {
   useStore.setState({
+    cardsOpen: false,
+    practice: null,
     currentId: null,
     creating: null,
     loading: false,
@@ -370,4 +374,58 @@ export function gradeReviewCard(cardId: string, rating: ReviewRating): void {
 export function endReview(): void {
   useStore.setState({ reviewCards: null });
   checkReview();
+}
+
+// ---------------------------------------------------------------- cards screen
+
+export function openCards(): void {
+  newChat();
+  useStore.setState({ cardsOpen: true, reviewCards: null });
+  send({ t: "cards.list" });
+}
+
+type Deck = NonNullable<ReturnType<typeof useStore.getState>["deck"]>;
+
+/** Show a change at once; the server then sends the new list to every tab. */
+function patchDeck(fn: (d: Deck) => Partial<Deck>): void {
+  useStore.setState((s) => (s.deck ? { deck: { ...s.deck, ...fn(s.deck) } } : {}));
+}
+
+export function editCard(cardId: string, front: string, back: string): void {
+  if (!send({ t: "card.edit", cardId, front, back })) return;
+  patchDeck((d) => ({ cards: d.cards.map((c) => (c.id === cardId ? { ...c, front, back } : c)) }));
+}
+
+export function deleteCard(cardId: string): void {
+  if (!send({ t: "card.delete", cardId })) return;
+  patchDeck((d) => ({ cards: d.cards.filter((c) => c.id !== cardId) }));
+}
+
+export function pauseTopic(topic: string, paused: boolean): void {
+  if (!send({ t: "topic.pause", topic, paused })) return;
+  const key = topicKey(topic);
+  patchDeck((d) => ({ paused: paused ? [...d.paused, key] : d.paused.filter((k) => k !== key) }));
+}
+
+export function saveGroup(name: string, topics: string[]): void {
+  send({ t: "group.save", name, topics });
+}
+
+export function deleteGroup(groupId: string): void {
+  if (!send({ t: "group.delete", groupId })) return;
+  patchDeck((d) => ({ groups: d.groups.filter((g) => g.id !== groupId) }));
+}
+
+/** A practice round in shuffled order. */
+export function startPractice(cards: ReviewCard[]): void {
+  const order = cards.slice();
+  for (let i = order.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [order[i], order[j]] = [order[j]!, order[i]!];
+  }
+  if (order.length) useStore.setState((s) => ({ practice: { cards: order, round: (s.practice?.round ?? 0) + 1 } }));
+}
+
+export function endPractice(): void {
+  useStore.setState({ practice: null });
 }

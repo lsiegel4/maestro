@@ -166,6 +166,36 @@ describe("voice typing messages", () => {
   });
 });
 
+describe("cards screen messages", () => {
+  const ok = (v: object) => parseClientMsg(JSON.stringify(v));
+  it("accepts list, edit, delete, pause and groups, trimming text and repeated topics", () => {
+    expect(ok({ t: "cards.list" })).toEqual({ ok: true, msg: { t: "cards.list" } });
+    expect(ok({ t: "card.edit", cardId: "c1", front: " Why? ", back: "Because." })).toEqual({ ok: true, msg: { t: "card.edit", cardId: "c1", front: "Why?", back: "Because." } });
+    expect(ok({ t: "card.delete", cardId: "c1" })).toEqual({ ok: true, msg: { t: "card.delete", cardId: "c1" } });
+    expect(ok({ t: "topic.pause", topic: "Recursion", paused: true })).toEqual({ ok: true, msg: { t: "topic.pause", topic: "Recursion", paused: true } });
+    expect(ok({ t: "group.save", name: " Exam 1 ", topics: ["Recursion", " recursion", "Big-O"] })).toEqual({ ok: true, msg: { t: "group.save", name: "Exam 1", topics: ["Recursion", "Big-O"] } });
+    expect(ok({ t: "group.delete", groupId: "g1" })).toEqual({ ok: true, msg: { t: "group.delete", groupId: "g1" } });
+  });
+
+  it("rejects blank or oversized text, bad flags and empty groups", () => {
+    for (const v of [
+      { t: "card.edit", cardId: "c1", front: "  ", back: "A" },
+      { t: "card.edit", cardId: "c1", front: "Q", back: "A".repeat(501) },
+      { t: "card.edit", front: "Q", back: "A" },
+      { t: "card.delete", cardId: "" },
+      { t: "topic.pause", topic: "Recursion", paused: "yes" },
+      { t: "topic.pause", topic: "", paused: true },
+      { t: "group.save", name: "G", topics: [] },
+      { t: "group.save", name: "", topics: ["A"] },
+      { t: "group.save", name: "G", topics: ["A", 3] },
+      { t: "group.save", name: "G", topics: Array.from({ length: 51 }, (_, i) => `T${i}`) },
+      { t: "group.delete" },
+    ]) {
+      expect(ok(v).ok).toBe(false);
+    }
+  });
+});
+
 describe("makeTitle", () => {
   it("trims to ~48 chars at a word boundary and strips blocks", () => {
     expect(makeTitle("  Teach me   fractions ")).toBe("Teach me fractions");
