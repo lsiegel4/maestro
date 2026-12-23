@@ -6,7 +6,7 @@ import type { Pt } from "./geometry";
 import { HAND_FONT, HAND_WEIGHT, LINE_HEIGHT } from "./measure";
 import type { ChalkColor } from "./parse";
 import { FULL_SIZE, type SceneElement } from "./scene";
-import { PHOTO_HALO, PHOTO_PLATE_PAD, PHOTO_STROKE, type BoardPhoto } from "./stage";
+import { PHOTO_HALO, PHOTO_INK, PHOTO_PLATE_PAD, PHOTO_STROKE, type BoardPhoto } from "./stage";
 import { GRAIN_UNITS, grainTile, type Palette } from "./texture";
 
 export interface ExportInput {
@@ -197,7 +197,7 @@ export async function renderPNG(input: ExportInput): Promise<string> {
   if (input.ink.length) {
     ctx.save();
     ctx.globalAlpha = 0.94;
-    ctx.fillStyle = paint("yellow");
+    ctx.fillStyle = photo ? PHOTO_INK : paint("yellow");
     for (const d of input.ink) {
       if (photo) outline(d);
       ctx.fill(new Path2D(d));
