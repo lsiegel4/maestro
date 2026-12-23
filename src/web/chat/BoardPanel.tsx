@@ -130,6 +130,7 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
               source={shown.source}
               mode={shown.mode}
               title={shown.title}
+              photo={shown.photo}
               live={shown.live || revealing === shown.key}
               inkEnabled={ink}
               onInkChange={setHasInk}

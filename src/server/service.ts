@@ -20,6 +20,7 @@ import type { LearningPref } from "../shared/prefs.js";
 import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
 import { gradeCard, newCardState } from "./review.js";
 import { collectHistory, historyNote } from "./history.js";
+import { photoNote } from "../shared/photos.js";
 import { PHOTO_DATA_URL, PNG_DATA_URL } from "./validate.js";
 import { cancelFolderPick, checkFolder, describeFolderToolUse, folderNote, pickFolder, readableDirs, shareFolders, sharedFolders } from "./folders.js";
 import { speechEngine } from "./speech-model.js";
@@ -542,7 +543,8 @@ export class MaestroService {
     const firstTurn = this.store.userMessageCount(sessionId) === (opts.reuseUser ? 1 : 0);
     const history = firstTurn ? historyNote(collectHistory(this.store, sessionId), Date.now()) : "";
     // Interface notes (a prediction, board settings), the picks and the history go to the tutor, not the transcript.
-    const extra = [...(meta?.notes ?? []), note, history, materialNote(attached), folderNote(folders)].filter(Boolean).join("\n");
+    const photos = meta?.images?.length ? photoNote(meta.images, this.photosBefore(sessionId, !!opts.reuseUser)) : "";
+    const extra = [...(meta?.notes ?? []), note, history, photos, materialNote(attached), folderNote(folders)].filter(Boolean).join("\n");
     const sent = extra ? (text.trim() ? `${text}\n\n${extra}` : extra) : text;
 
     let content: UserContent = sent;
@@ -578,6 +580,13 @@ export class MaestroService {
     this.moreSent.set(sessionId, moreKey);
     this.emitStatus(sessionId);
     if (!proc.send(content)) this.finishTurn(sessionId, "error", CRASH_MESSAGE);
+  }
+
+  /** Photos in the chat so far. A retry is already saved: leave out the message being sent again. */
+  private photosBefore(sessionId: string, retry: boolean): number {
+    const sent = this.store.listMessages(sessionId).filter((m) => m.role === "user");
+    if (retry) sent.pop();
+    return sent.reduce((n, m) => n + (m.meta?.images?.length ?? 0), 0);
   }
 
   private interrupt(sessionId: string): void {

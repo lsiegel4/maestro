@@ -5,13 +5,15 @@
 import type { Pt } from "./geometry";
 import { HAND_FONT, HAND_WEIGHT, LINE_HEIGHT } from "./measure";
 import type { ChalkColor } from "./parse";
-import { BOARD_H, BOARD_W, type SceneElement } from "./scene";
+import { FULL_SIZE, type SceneElement } from "./scene";
+import { PHOTO_HALO, PHOTO_PLATE_PAD, PHOTO_STROKE, type BoardPhoto } from "./stage";
 import { GRAIN_UNITS, grainTile, type Palette } from "./texture";
 
 export interface ExportInput {
   elements: { el: SceneElement; offset: Pt }[];
   title: SceneElement | null;
   ink: string[];
+  photo?: BoardPhoto | null;
   palette: Palette;
   slate: string;
   scale?: number;
@@ -81,28 +83,40 @@ async function fontsReady(sizes: number[]) {
   await Promise.race([Promise.all(loads), new Promise((r) => setTimeout(r, 800))]);
 }
 
+async function loadImage(url: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  img.src = url;
+  await img.decode();
+  return img;
+}
+
 export async function renderPNG(input: ExportInput): Promise<string> {
-  const scale = input.scale ?? 2;
+  const photo = input.photo ?? null;
+  const { w: W, h: H } = photo ?? FULL_SIZE;
+  // A photo is big as a PNG, and its marks read well at 1x.
+  const scale = input.scale ?? (photo ? 1 : 2);
   const canvas = document.createElement("canvas");
   const footerH = input.footer ? FOOTER_H : 0;
-  canvas.width = BOARD_W * scale;
-  canvas.height = (BOARD_H + footerH) * scale;
+  canvas.width = W * scale;
+  canvas.height = (H + footerH) * scale;
   const ctx = canvas.getContext("2d");
   if (!ctx) return "";
 
   const all = [...(input.title ? [{ el: input.title, offset: [0, 0] as Pt }] : []), ...input.elements];
   const sizes: number[] = [];
   for (const { el } of all) for (const p of el.prims) if (p.t === "text") sizes.push(p.size);
-  await fontsReady(sizes);
+  const [img] = await Promise.all([photo ? loadImage(photo.url) : null, fontsReady(sizes)]);
 
   ctx.scale(scale, scale);
   ctx.fillStyle = input.slate;
-  ctx.fillRect(0, 0, BOARD_W, BOARD_H + footerH);
+  ctx.fillRect(0, 0, W, H + footerH);
   // The board area only: nothing drawn spills into the footer.
   ctx.save();
   ctx.beginPath();
-  ctx.rect(0, 0, BOARD_W, BOARD_H);
+  ctx.rect(0, 0, W, H);
   ctx.clip();
+
+  if (img) ctx.drawImage(img, 0, 0, W, H);
 
   const patterns = new Map<ChalkColor, CanvasPattern | string>();
   const paint = (c: ChalkColor): CanvasPattern | string => {
@@ -121,6 +135,14 @@ export async function renderPNG(input: ExportInput): Promise<string> {
     return out;
   };
 
+  /** A dark edge around a filled shape, so chalk shows on a light photo. */
+  const outline = (d: string) => {
+    ctx.strokeStyle = input.slate;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = PHOTO_HALO * 2;
+    ctx.stroke(new Path2D(d));
+  };
+
   for (const { el, offset } of all) {
     ctx.save();
     ctx.translate(offset[0], offset[1]);
@@ -129,16 +151,29 @@ export async function renderPNG(input: ExportInput): Promise<string> {
       if (p.t === "stroke") {
         ctx.globalAlpha = p.alpha;
         ctx.strokeStyle = paint(p.color);
-        ctx.lineWidth = p.width;
         ctx.lineCap = "round";
         ctx.lineJoin = "round";
+        ctx.lineWidth = photo ? p.width * PHOTO_STROKE : p.width;
+        if (photo) {
+          ctx.save();
+          ctx.strokeStyle = input.slate;
+          ctx.lineWidth += PHOTO_HALO * 2;
+          ctx.stroke(new Path2D(p.d));
+          ctx.restore();
+        }
         if (p.dashed) ctx.setLineDash([p.width * 3.4, p.width * 2.9]);
         ctx.stroke(new Path2D(p.d));
       } else if (p.t === "fill") {
         ctx.globalAlpha = p.alpha;
+        if (photo) outline(p.d);
         ctx.fillStyle = paint(p.color);
         ctx.fill(new Path2D(p.d));
       } else if (p.t === "text") {
+        if (photo) {
+          const pad = PHOTO_PLATE_PAD;
+          ctx.fillStyle = input.slate;
+          ctx.fillRect(p.box.x - pad, p.box.y - pad / 2, p.box.w + pad * 2, p.box.h + pad);
+        }
         ctx.globalAlpha = p.alpha;
         ctx.fillStyle = paint(p.color);
         ctx.font = `${HAND_WEIGHT} ${p.size}px ${HAND_FONT}`;
@@ -163,20 +198,23 @@ export async function renderPNG(input: ExportInput): Promise<string> {
     ctx.save();
     ctx.globalAlpha = 0.94;
     ctx.fillStyle = paint("yellow");
-    for (const d of input.ink) ctx.fill(new Path2D(d));
+    for (const d of input.ink) {
+      if (photo) outline(d);
+      ctx.fill(new Path2D(d));
+    }
     ctx.restore();
   }
   ctx.restore();
 
   if (input.footer) {
     ctx.fillStyle = "rgba(0, 0, 0, 0.16)";
-    ctx.fillRect(0, BOARD_H, BOARD_W, footerH);
+    ctx.fillRect(0, H, W, footerH);
     ctx.fillStyle = input.palette.white;
     ctx.globalAlpha = 0.9;
     ctx.font = `${HAND_WEIGHT} 19px ${HAND_FONT}`;
     ctx.textAlign = "left";
     ctx.textBaseline = "middle";
-    ctx.fillText(input.footer, 18, BOARD_H + footerH / 2, BOARD_W - 36);
+    ctx.fillText(input.footer, 18, H + footerH / 2, W - 36);
   }
   return canvas.toDataURL("image/png");
 }

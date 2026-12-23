@@ -11,7 +11,7 @@ import { InkSurface } from "./ink";
 import { Interact } from "./interact";
 import { whenHandFontReady } from "./measure";
 import { SceneBuilder } from "./scene";
-import { Stage } from "./stage";
+import { Stage, type BoardPhoto } from "./stage";
 import { DEFAULT_PALETTE, SLATE, readPalette, surfaceLayers, type Palette } from "./texture";
 import { formatValue } from "./vars";
 
@@ -21,6 +21,8 @@ export interface BoardProps {
   source: string;
   mode: "board" | "explainer";
   title?: string;
+  /** A photo pinned to the board, which takes its shape. */
+  photo?: BoardPhoto;
   /** More lines may still arrive. */
   live: boolean;
   /** Student can draw on top of the board with pointer/pen. */
@@ -44,7 +46,7 @@ let instances = 0;
 const reducedMotionQuery = () => (typeof matchMedia === "function" ? matchMedia("(prefers-reduced-motion: reduce)") : null);
 
 export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, ref) {
-  const { source, mode, title, live, inkEnabled = false, onInkChange, fill = false, onInteract } = props;
+  const { source, mode, title, photo, live, inkEnabled = false, onInkChange, fill = false, onInteract } = props;
   const rootRef = useRef<HTMLDivElement>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
   const stageHostRef = useRef<HTMLDivElement>(null);
@@ -57,8 +59,8 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
   const colorsRef = useRef<{ palette: Palette; slate: string }>({ palette: DEFAULT_PALETTE, slate: SLATE });
   const [engine, setEngine] = useState<BoardEngine | null>(null);
   const [interact, setInteract] = useState<Interact | null>(null);
-  const latest = useRef({ source, live, title, inkEnabled });
-  latest.current = { source, live, title, inkEnabled };
+  const latest = useRef({ source, live, title, photo, inkEnabled });
+  latest.current = { source, live, title, photo, inkEnabled };
   const onInkRef = useRef(onInkChange);
   onInkRef.current = onInkChange;
   const onInteractRef = useRef(onInteract);
@@ -69,13 +71,13 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
     const host = stageHostRef.current!;
     const colors = readPalette(rootRef.current ?? host);
     colorsRef.current = colors;
-    const stage = new Stage(host, colors.palette, `mb${++instances}`);
+    const stage = new Stage(host, colors.palette, colors.slate, `mb${++instances}`, latest.current.photo);
     const mq = reducedMotionQuery();
-    const camera = new Camera([stage.svg, handlesRef.current!, inkSvgRef.current!], surfaceRef.current!, () => !!mq?.matches);
+    const camera = new Camera([stage.svg, handlesRef.current!, inkSvgRef.current!], surfaceRef.current!, () => !!mq?.matches, undefined, latest.current.photo ? { x: 0, y: 0, w: latest.current.photo.w, h: latest.current.photo.h } : null);
     stage.setCamera(camera);
     const inter = new Interact(stage, handlesRef.current!, (summary) => onInteractRef.current?.(summary));
     inter.setInk(latest.current.inkEnabled);
-    const eng = new BoardEngine({ stage: inter, mode, reducedMotion: !!mq?.matches, ready: whenHandFontReady() });
+    const eng = new BoardEngine({ stage: inter, mode, size: latest.current.photo, reducedMotion: !!mq?.matches, ready: whenHandFontReady() });
     const t = latest.current.title;
     stage.setLabel(t ? `Chalkboard: ${t}` : "Chalkboard");
     eng.setSource(latest.current.source, latest.current.live);
@@ -97,7 +99,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
       stageRef.current = null;
       engineRef.current = null;
     };
-  }, [mode]);
+  }, [mode, photo?.url]);
 
   useLayoutEffect(() => {
     engineRef.current?.setSource(source, live);
@@ -137,6 +139,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
           ink: inkRef.current ? inkRef.current.strokes.map((s) => s.d) : [],
           palette: colorsRef.current.palette,
           slate: colorsRef.current.slate,
+          photo: latest.current.photo,
           footer: interactRef.current?.summary() || undefined,
         });
       },
@@ -149,7 +152,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
 
   const surface = surfaceLayers();
   return (
-    <div className="mb-root" ref={rootRef} data-fill={fill || undefined}>
+    <div className="mb-root" ref={rootRef} data-fill={fill || undefined} data-photo={!!photo || undefined}>
       <div className="mb-board" ref={surfaceRef} style={surface ? { backgroundImage: `url(${surface.grain}), url(${surface.haze})` } : undefined}>
         <div className="mb-stage" ref={stageHostRef} />
         <svg className="mb-handles" ref={handlesRef} />

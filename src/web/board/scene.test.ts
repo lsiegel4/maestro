@@ -190,3 +190,25 @@ text 750 100 "slope {2p.x}"`);
     expect(added(as).map((e) => e.kind)).toEqual(["axes", "axes"]);
   });
 });
+
+describe("board size", () => {
+  it("keeps text on a pinned photo's board, not the 1000x600 one", () => {
+    const text = (b: SceneBuilder) => {
+      const [a] = b.push(parseLine('text 700 900 "here" align=end')!);
+      if (a?.type !== "add") throw new Error("no text");
+      return a.el.box;
+    };
+    const box = text(new SceneBuilder(estimateWidth, { w: 750, h: 1000 }));
+    expect(box.y + box.h / 2).toBeCloseTo(900);
+    expect(text(new SceneBuilder(estimateWidth)).y).toBeLessThan(600);
+  });
+
+  it("puts a point on a photo at board units, without axes", () => {
+    const point = (size?: { w: number; h: number }) => new SceneBuilder(estimateWidth, size).push(parseLine("point 85 420")!);
+    const [a] = point({ w: 1000, h: 750 });
+    if (a?.type !== "add") throw new Error("no point");
+    expect(a.el.box.x + a.el.box.w / 2).toBeCloseTo(85);
+    expect(a.el.box.y + a.el.box.h / 2).toBeCloseTo(420);
+    expect(point()).toEqual([]);
+  });
+});
