@@ -5,6 +5,7 @@ import { execFile, spawn } from "node:child_process";
 import { accessSync, constants } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { PICTURE_TOOL, TOOL_SERVER } from "../pictures.js";
 import { MODEL_OPTIONS, type Effort, type ModelId, type ProviderStatus } from "../../shared/protocol.js";
 
 const IS_WINDOWS = process.platform === "win32";
@@ -77,6 +78,8 @@ export interface ClaudeArgsOptions {
   /** Folders the tutor may read and search: the chat's attached files and the folders the student
    *  shared. Empty or unset: no file tools at all. */
   readDirs?: string[];
+  /** Address of Maestro's own picture tool for this process (see pictures.ts). */
+  toolUrl?: string;
 }
 
 /** Files the tutor may never read in a shared folder, even when asked: keys, tokens, passwords and
@@ -111,7 +114,8 @@ export const SECRET_FILES = [
   "**/.claude/**",
 ].map((p) => `Read(${p})`);
 
-/** Persistent stream-json process, isolated from the user's settings, hooks, plugins, MCP and tools. */
+/** Persistent stream-json process, isolated from the user's settings, hooks, plugins, MCP and tools.
+ *  Its only tool, unless it may read files, is Maestro's own picture lookup. */
 export function buildClaudeArgs(o: ClaudeArgsOptions): string[] {
   return [
     "-p",
@@ -129,6 +133,9 @@ export function buildClaudeArgs(o: ClaudeArgsOptions): string[] {
     ...(o.readDirs?.length
       ? ["--tools", "Read,Grep,Glob", "--restricted", "--permission-prompts", "none", "--add-dir", ...o.readDirs, "--disallowedTools", ...SECRET_FILES]
       : ["--tools", ""]),
+    ...(o.toolUrl
+      ? ["--mcp-config", JSON.stringify({ mcpServers: { [TOOL_SERVER]: { type: "http", url: o.toolUrl } } }), "--allowedTools", PICTURE_TOOL]
+      : []),
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--setting-sources", "",
