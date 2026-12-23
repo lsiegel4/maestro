@@ -3,6 +3,7 @@
 // - sliders go into a VarState; Board.tsx renders them as native range inputs;
 // - each draggable point gets a focusable handle in its own SVG layer, above the board and
 //   below student ink (ink mode takes the pointer; the board's SVG stays a plain image);
+// - a slider with `play` can sweep by itself, and a goal is checked as the student works;
 // - a change redraws, at most once a frame, only the elements that read a changed variable.
 
 import type { StageLike } from "./engine";
@@ -10,15 +11,18 @@ import type { ChalkColor } from "./parse";
 import { fromScreen, toScreen } from "./plot";
 import type { Action, SceneElement } from "./scene";
 import type { Stage } from "./stage";
-import { VarState, formatCoord, type SliderSpec } from "./vars";
+import { VarState, formatCoord, playSeconds, type GoalSpec, type GoalState, type SliderSpec } from "./vars";
 
 const NS = "http://www.w3.org/2000/svg";
 /** Quiet time after the student's last change before the tutor is told. */
 const NOTIFY_MS = 400;
+/** Longest step of a sweep, so a stalled frame doesn't jump past a goal. */
+const MAX_FRAME_MS = 50;
 
 export interface SliderView {
   spec: SliderSpec;
   value: number;
+  playing: boolean;
 }
 
 interface Handle {
@@ -35,6 +39,16 @@ export class Interact implements StageLike {
   private timer: ReturnType<typeof setTimeout> | undefined;
   private ink = false;
   private view: SliderView[] = [];
+  /** The slider being played, if any. */
+  private playing: string | null = null;
+  private playRaf = 0;
+  /** The slider whose play goes on from where it is: nothing else changed since it stopped. */
+  private resumable: string | null = null;
+  private goal: GoalSpec | null = null;
+  private goalMet = false;
+  private goalView: GoalState | null = null;
+  /** Progress by condition, so it survives the board being rebuilt. */
+  private progress = new Map<string, { reached: boolean; tries: number }>();
   private listeners = new Set<() => void>();
 
   constructor(
@@ -45,6 +59,7 @@ export class Interact implements StageLike {
 
   destroy() {
     cancelAnimationFrame(this.raf);
+    cancelAnimationFrame(this.playRaf);
     clearTimeout(this.timer);
     this.removeHandles();
     this.listeners.clear();
@@ -57,6 +72,11 @@ export class Interact implements StageLike {
       case "slider":
         this.vars.addSlider(a.slider);
         this.redraw();
+        this.emit();
+        return;
+      case "goal":
+        this.goal = a.goal;
+        this.goalMet = a.goal.met(this.vars.values);
         this.emit();
         return;
       case "add": {
@@ -107,10 +127,80 @@ export class Interact implements StageLike {
   // ---------------------------------------------------------------- student input
 
   setSlider(name: string, value: number) {
+    if (this.playing === name) this.stopPlay();
     if (!this.vars.setSlider(name, value)) return;
     this.emit();
     this.schedule();
-    this.studentChanged();
+    this.studentChanged(name);
+  }
+
+  /** The play button: sweeps a slider from its min to its max, or pauses it. */
+  togglePlay(name: string) {
+    const again = this.playing !== name;
+    if (this.playing) this.pausePlay();
+    const s = this.vars.sliders.find((q) => q.name === name);
+    if (!again || !s) return;
+    let v = this.vars.values.get(name) ?? s.min;
+    if (this.resumable !== name || v >= s.max) v = s.min;
+    this.playing = name;
+    const rate = (s.max - s.min) / (playSeconds(s) * 1000);
+    let last: number | undefined;
+    const frame = (now: number) => {
+      v = Math.min(s.max, v + rate * Math.min(MAX_FRAME_MS, last === undefined ? 0 : now - last));
+      last = now;
+      this.vars.sweep(name, v);
+      this.redraw();
+      const hit = this.checkGoal();
+      if (hit || v >= s.max) {
+        this.stopPlay();
+        if (!hit && this.goalPlays()) this.countTry();
+        this.studentChanged();
+      } else this.playRaf = requestAnimationFrame(frame);
+      this.emit();
+    };
+    this.playRaf = requestAnimationFrame(frame);
+    this.emit();
+  }
+
+  private stopPlay() {
+    cancelAnimationFrame(this.playRaf);
+    this.playing = null;
+  }
+
+  /** Stops where it is, on the slider's grid. */
+  private pausePlay() {
+    const name = this.playing!;
+    this.stopPlay();
+    this.vars.setSlider(name, this.vars.values.get(name)!);
+    this.redraw();
+    this.studentChanged(name);
+    this.emit();
+  }
+
+  /** The goal reads a slider with a play button, so a try is one full play. */
+  private goalPlays(): boolean {
+    return this.vars.sliders.some((s) => s.play && this.goal?.deps.includes(s.name));
+  }
+
+  private progressOf(g: GoalSpec) {
+    return this.progress.get(g.condition) ?? { reached: false, tries: 0 };
+  }
+
+  private countTry(reached = false) {
+    const g = this.goal!;
+    const p = this.progressOf(g);
+    // Exploring after the goal is reached doesn't add tries.
+    if (!p.reached) this.progress.set(g.condition, { reached, tries: p.tries + 1 });
+  }
+
+  /** Returns true when the goal has just come true. */
+  private checkGoal(): boolean {
+    if (!this.goal) return false;
+    const met = this.goal.met(this.vars.values);
+    const hit = met && !this.goalMet;
+    this.goalMet = met;
+    if (hit) this.countTry(true);
+    return hit;
   }
 
   setInk(on: boolean) {
@@ -121,7 +211,10 @@ export class Interact implements StageLike {
 
   /** Current values for the tutor: "a = 1.5, b = 0; P = (2, 4)". Empty when nothing is interactive. */
   summary(): string {
-    return this.vars.summary();
+    const g = this.goalView;
+    if (!g) return this.vars.summary();
+    const tries = `${g.tries} ${g.tries === 1 ? "try" : "tries"}`;
+    return `${this.vars.summary()}; goal "${g.label}" ${g.reached ? `reached in ${tries}` : `not reached yet (${tries})`}`;
   }
 
   // ---------------------------------------------------------------- slider store (React)
@@ -134,9 +227,11 @@ export class Interact implements StageLike {
   };
 
   getSliders = (): SliderView[] => this.view;
+  getGoal = (): GoalState | null => this.goalView;
 
   private emit() {
-    this.view = this.vars.sliders.map((spec) => ({ spec, value: this.vars.values.get(spec.name) ?? spec.value }));
+    this.view = this.vars.sliders.map((spec) => ({ spec, value: this.vars.values.get(spec.name) ?? spec.value, playing: this.playing === spec.name }));
+    this.goalView = this.goal && { label: this.goal.label, ...this.progressOf(this.goal) };
     for (const fn of this.listeners) fn();
   }
 
@@ -164,10 +259,14 @@ export class Interact implements StageLike {
     });
   }
 
-  private studentChanged() {
+  private studentChanged(slider: string | null = null) {
+    this.resumable = slider;
     clearTimeout(this.timer);
     this.timer = setTimeout(() => {
-      const s = this.vars.summary();
+      // Where the student settled counts, not values they passed on the way.
+      if (this.goal && !this.playing && !this.checkGoal() && !this.goalPlays()) this.countTry();
+      this.emit();
+      const s = this.summary();
       if (s) this.onStudentChange(s);
     }, NOTIFY_MS);
   }
@@ -183,6 +282,8 @@ export class Interact implements StageLike {
   private forget() {
     cancelAnimationFrame(this.raf);
     this.raf = 0;
+    this.stopPlay();
+    this.goal = null;
     this.vars.reset();
     this.live.clear();
     this.removeHandles();

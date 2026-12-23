@@ -236,6 +236,45 @@
   box-shadow: 0 0 0 2px var(--chalk, #eceae2);
 }
 
+/* A slider with a play button in front of it. */
+.mb-play {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2, 8px);
+  min-width: 0;
+}
+.mb-play .mb-var {
+  flex: 1;
+}
+
+.mb-goal {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: center;
+  gap: var(--s-2, 8px);
+  min-height: 36px;
+  margin: 0;
+  color: var(--chalk-yellow, #f3d46a);
+  font-family: var(--font-hand, "Shantell Sans Variable", cursive);
+  font-size: 17px;
+  line-height: 1.25;
+}
+.mb-goal-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px dashed currentColor;
+  border-radius: 50%;
+}
+.mb-goal[data-reached] {
+  color: var(--chalk-green, #a7dda0);
+}
+.mb-goal[data-reached] .mb-goal-mark {
+  border-style: solid;
+}
+
 /* Explainer player: under the board, on --slate-2, deliberately quiet. */
 .mb-player {
   background: var(--slate-2, #2c4339);

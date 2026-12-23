@@ -56,7 +56,8 @@ text 760 120 "What balances what?" size=lg color=yellow
 | axes | `axes X Y W H XMIN XMAX YMIN YMAX [xlabel="x"] [ylabel="y"] [grid]` (becomes the current plot frame) |
 | plot | `plot "EXPR in x" [color=] [from=A] [to=B]` (on current axes; `sin cos tan exp ln log sqrt abs pi e ^`) |
 | point | `point PX PY [#id] [label="..."] [color=]` (math coordinates on current axes) |
-| slider | `slider NAME MIN MAX [value=] [step=] [label="..."] [color=]` (interactive, see below) |
+| slider | `slider NAME MIN MAX [value=] [step=] [play] [label="..."] [color=]` (interactive, see below) |
+| goal | `goal "CONDITION" "what to do"` (interactive, see below) |
 | draggable point | `point PX PY #id drag [snap=] [on="EXPR in x"]` (interactive, see below) |
 | highlight | `highlight #id [color=]` (pulse an element to draw attention) |
 | erase | `erase #id` (fade it out) |
@@ -89,9 +90,18 @@ text 660 160 "slope at P: {2P.x}" size=lg color=pink
   Default value is MIN, default step about a hundredth of the range.
 - A draggable `#P` gives `P.x` and `P.y`. `on=` keeps it on a curve and implies `drag`.
   Without a `label=` it shows its live coordinates. It needs `axes` first.
-- Variables work in `plot` expressions, in quoted `point` coordinates
+- Variables work in `plot` expressions and their `from=`/`to=` (`to=t` draws a curve as
+  time runs), in quoted `point` coordinates
   (`point "a" "a^2"`) and inside `{...}` in `text` and point labels. Braces that don't
   use a variable stay literal. Declare before use: a line with an unknown variable is skipped.
+- `play` on a slider adds a play button that sweeps it from MIN to MAX, for things that
+  change over time (name it `t`). One unit takes a second, but a sweep always takes 3 to 10
+  seconds. Nothing plays until the student presses the button.
+- `goal "a > 2 and b = 0" "words"` gives the student something to make happen. The condition
+  compares expressions over the variables with `< > <= >= =`, joined by `and`. It is checked
+  when the student stops moving a control and on every frame of a sweep, which stops on
+  success. A board has one goal; a later one replaces it. Its result goes in the note below:
+  `...; goal "words" reached in 3 tries`.
 - What the student sets goes to the tutor with their next message as a hidden note:
   `[board] On "title", the student set: a = 1.5, b = 0; P = (2, 4)`.
 

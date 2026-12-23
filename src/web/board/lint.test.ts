@@ -69,3 +69,18 @@ text 700 200 "a set: {1, 2}"`),
     expect(interactive(`point 1 1 #p drag`)).toEqual(["draggable point needs axes before it"]);
   });
 });
+
+describe("goals", () => {
+  const goals = (src: string) => lintBoard(src).issues.filter((i) => i.detail.includes("goal")).map((i) => i.detail);
+  it("accepts one the student can reach", () => {
+    expect(goals(`slider a -3 3 value=1\ngoal "|a + 2| < 0.1" "match the curve"`)).toEqual([]);
+    expect(goals(`axes 80 60 560 460 -3 3 -1 9\npoint 1 1 #P on="x^2"\ngoal "|2P.x| < 0.1" "find the flat spot"`)).toEqual([]);
+    expect(goals(`axes 80 60 560 460 -3 3 -1 9\npoint 1 1 #P drag\ngoal "|P.x - 2| < 0.1 and |P.y - 5| < 0.2" "plot (2, 5)"`)).toEqual([]);
+  });
+  it("flags one that is met, out of reach, undefined or unreadable", () => {
+    expect(goals(`slider a 0 5 value=3\ngoal "a > 2" "go"`)).toEqual(["goal is already met at the start"]);
+    expect(goals(`slider a 0 5\ngoal "a > 6" "go"`)).toEqual(["goal can't be reached with these controls"]);
+    expect(goals(`slider a 0 5\ngoal "b > 6" "go"`)).toEqual(["goal uses undefined variable b"]);
+    expect(goals(`slider a 0 5\ngoal "a" "go"`)).toEqual(["goal condition is unreadable: a"]);
+  });
+});

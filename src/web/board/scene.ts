@@ -3,7 +3,7 @@
 // here once, so replaying a board (explainer jumps) never recomputes or re-randomizes.
 
 import { VAR_NAME, type Align, type ChalkColor, type Command, type CommandName } from "./parse";
-import { compileExprIn, exprVars, stripLhs } from "./expr";
+import { compileCondition, compileExprIn, conditionSides, exprVars, stripLhs } from "./expr";
 import {
   type Box,
   type Pt,
@@ -29,7 +29,7 @@ import {
 } from "./geometry";
 import { FONT_SIZE, LINE_HEIGHT, type Measure, measureText } from "./measure";
 import { type Frame, samplePlot, toScreen } from "./plot";
-import { type DragSpec, type SliderSpec, type Values, defaultStep, dragSteps, formatCoord, formatValue, settleOn, snapSlider, splitInterp } from "./vars";
+import { type DragSpec, type GoalSpec, type SliderSpec, type Values, defaultStep, dragSteps, formatCoord, formatValue, settleOn, snapSlider, splitInterp } from "./vars";
 
 export const BOARD_W = 1000;
 export const BOARD_H = 600;
@@ -115,6 +115,8 @@ export type Action =
   | { type: "add"; el: SceneElement }
   /** A slider control appears (or a redeclared one changes). */
   | { type: "slider"; slider: SliderSpec }
+  /** What the student should make happen; a later goal replaces it. */
+  | { type: "goal"; goal: GoalSpec }
   | { type: "highlight"; key: number; color: ChalkColor }
   | { type: "erase"; key: number }
   /** `to` is the element's absolute offset after the move. */
@@ -186,10 +188,18 @@ export class SceneBuilder {
         return [{ type: "clear" }];
       case "slider": {
         const step = cmd.step ?? defaultStep(cmd.min, cmd.max);
-        const spec: SliderSpec = { name: cmd.name, label: cmd.label, min: cmd.min, max: cmd.max, step, color: cmd.color, value: cmd.min };
+        const spec: SliderSpec = { name: cmd.name, label: cmd.label, min: cmd.min, max: cmd.max, step, play: cmd.play, color: cmd.color, value: cmd.min };
         spec.value = snapSlider(spec, cmd.value ?? cmd.min);
         this.vars.set(cmd.name, { value: spec.value, step });
         return [{ type: "slider", slider: spec }];
+      }
+      case "goal": {
+        const names = this.varNames;
+        const met = compileCondition(cmd.condition, names);
+        const deps = [...new Set(conditionSides(cmd.condition).flatMap((s) => exprVars(s, names) ?? []))];
+        if (!met || deps.length === 0) return [];
+        const init = names.map((n) => this.vars.get(n)!.value);
+        return [{ type: "goal", goal: { condition: cmd.condition, label: cmd.label, deps, met: (values) => met(names.map((n, i) => values.get(n) ?? init[i]!)) } }];
       }
       case "step":
         return [{ type: "step", caption: cmd.caption }];
@@ -365,14 +375,22 @@ export class SceneBuilder {
         if (!f) return null;
         const c = this.compile(stripLhs(cmd.expr), true);
         if (!c) return null;
+        // An end that reads a variable (`to=t`) draws the curve as far as the student has got.
+        const end = (v: number | string | undefined, edge: number) => {
+          const e = typeof v === "string" ? this.compile(v, false) : null;
+          return { deps: e?.deps ?? [], at: (values: Values) => (e ? e.bind(values)() : typeof v === "number" ? v : edge) };
+        };
+        const from = end(cmd.from, f.xmin);
+        const to = end(cmd.to, f.xmax);
+        const deps = [...new Set([...c.deps, ...from.deps, ...to.deps])];
         const draw = (values: Values): Built => {
-          const polys = samplePlot(c.bind(values), f, cmd.from ?? f.xmin, cmd.to ?? f.xmax);
+          const polys = samplePlot(c.bind(values), f, from.at(values), to.at(values));
           const prims = polys.map((p) => stroke(p, cmd.color, STROKE_W, cmd.dashed));
           return { prims, box: polys.length ? unionBox(polys.map(ptsBox)) : frameBox(f), shape: "box" };
         };
         const first = draw(NO_VALUES);
-        if (c.deps.length === 0) return first.prims.length ? first : null;
-        return { ...first, live: { deps: c.deps, build: draw } };
+        if (deps.length === 0) return first.prims.length ? first : null;
+        return { ...first, live: { deps, build: draw } };
       }
       case "point": {
         const f = this.frame;

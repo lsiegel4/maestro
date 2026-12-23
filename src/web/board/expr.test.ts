@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { compileExpr, compileExprIn, evalConst, exprVars, unknownNames } from "./expr";
+import { compileExpr, compileExprIn, evalConst, exprVars, unknownNames, compileCondition } from "./expr";
 
 const at = (src: string, x: number) => compileExpr(src)!(x);
 
@@ -96,5 +96,23 @@ describe("exprVars / unknownNames", () => {
     expect(unknownNames("a x^2 + b", ["x", "a"])).toEqual(["b"]);
     expect(unknownNames("2q.x + slope", ["x"])).toEqual(["q.x", "slope"]);
     expect(unknownNames("sin(pi x)", ["x"])).toEqual([]);
+  });
+});
+
+describe("compileCondition", () => {
+  const ok = (src: string, ...v: number[]) => compileCondition(src, ["a", "p.x"])?.(v);
+  it("compares, chains and joins with and", () => {
+    expect(ok("a > 2", 3, 0)).toBe(true);
+    expect(ok("a > 2", 2, 0)).toBe(false);
+    expect(ok("1 < a <= 3", 3, 0)).toBe(true);
+    expect(ok("a = 0.3", 0.1 + 0.2, 0)).toBe(true);
+    expect(ok("|a - 2| < 0.1 and P.x ≥ 1", 2.05, 1)).toBe(true);
+    expect(ok("|a - 2| < 0.1 and P.x >= 1", 2.05, 0)).toBe(false);
+  });
+  it("is never true for undefined values, and null when unreadable", () => {
+    expect(ok("1/a > 0 and sqrt(a) >= 0", -1, 0)).toBe(false);
+    expect(ok("a", 1, 0)).toBeUndefined();
+    expect(ok("b > 1", 1, 0)).toBeUndefined();
+    expect(ok("a > ", 1, 0)).toBeUndefined();
   });
 });
