@@ -74,6 +74,14 @@ text 700 120 "slope at P: {2p.x}" color=pink size=lg
 text 700 200 "tangent to y = x²" color=blue
 text 700 280 "Drag P along the curve." color=dim`;
 
+const BALL = `axes 80 60 860 460 0 45 0 22 xlabel="metres" ylabel="height"
+slider a 10 80 value=45 step=1 label="angle" color=blue
+slider t 0 4.1 play label="time" color=yellow
+point 35.3 0 label="basket" color=orange
+plot "x*tan(a*pi/180) - 4.9x^2/(20cos(a*pi/180))^2" to="20cos(a*pi/180)*t" color=yellow dashed
+point "20cos(a*pi/180)*t" "20sin(a*pi/180)*t - 4.9t^2" color=yellow
+goal "|20cos(a*pi/180)*t - 35.3| < 1.2 and |20sin(a*pi/180)*t - 4.9t^2| < 0.6 and t > 1" "land the ball in the basket"`;
+
 function useStream(text: string, run: number, ms = 120) {
   const lines = text.split("\n");
   const [n, setN] = useState(0);
@@ -139,6 +147,7 @@ function App() {
       <Demo name="What photosynthesis needs" text={CONCEPT} />
       <Demo name="Binary search" text={EXPLAINER} mode="explainer" />
       <Demo name="Stretch and shift a parabola" text={SLIDERS} ink />
+      <Demo name="Throw the ball" text={BALL} />
       <Demo name="Tangent to y = x²" text={TANGENT} ink />
       <Demo name="Tangent, side panel (fill)" text={TANGENT} fill />
       <Demo name="Sketch on it" text={FREE_BODY} ink />

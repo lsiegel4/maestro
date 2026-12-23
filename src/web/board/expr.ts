@@ -331,6 +331,38 @@ export function compileExpr(src: string): ((x: number) => number) | null {
   };
 }
 
+/**
+ * Compiles a condition over `vars` for `goal`: comparisons (< > <= >= =, chainable as in
+ * "1 < a < 3") joined with "and". `=` allows for rounding. Null if it does not parse.
+ */
+export function compileCondition(src: string, vars: readonly string[]): ((values: ArrayLike<number>) => boolean) | null {
+  const tests: ((values: ArrayLike<number>) => boolean)[] = [];
+  for (const part of src.replace(/≤/g, "<=").replace(/≥/g, ">=").split(/\band\b|&&/i)) {
+    const ops = part.match(/<=|>=|==|<|>|=/g);
+    const sides = part.split(/<=|>=|==|<|>|=/).map((s) => compileExprIn(s, vars));
+    if (!ops || sides.some((f) => !f)) return null;
+    ops.forEach((op, i) => {
+      const l = sides[i]!;
+      const r = sides[i + 1]!;
+      tests.push((e) => {
+        const d = l(e) - r(e);
+        const same = Math.abs(d) <= 1e-6 * Math.max(1, Math.abs(r(e)));
+        if (op === "<") return d < 0 && !same;
+        if (op === ">") return d > 0 && !same;
+        if (op === "<=") return d < 0 || same;
+        if (op === ">=") return d > 0 || same;
+        return same;
+      });
+    });
+  }
+  return (e) => tests.every((t) => t(e));
+}
+
+/** The expressions a condition compares, for checking the names it uses. */
+export function conditionSides(src: string): string[] {
+  return src.split(/\band\b|&&|<=|>=|==|[<>=≤≥]/i).filter((s) => s.trim());
+}
+
 /** Evaluates a constant expression (`pi`, `-2pi`, `3/4`). Null if invalid or it uses a variable. */
 export function evalConst(src: string): number | null {
   const f = compileExprIn(src, []);

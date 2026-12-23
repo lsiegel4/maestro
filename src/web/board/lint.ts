@@ -2,12 +2,12 @@
 // widths and reports what would make a board hard to read. Used by the tutor evals; cheap
 // enough to run in the UI later (e.g. to warn or auto-fit).
 
-import { compileExprIn, stripLhs, unknownNames } from "./expr";
+import { compileCondition, compileExprIn, conditionSides, stripLhs, unknownNames } from "./expr";
 import type { Box } from "./geometry";
 import { estimateWidth } from "./measure";
 import { parseLine, sliderProblem, type Command } from "./parse";
 import { BOARD_H, BOARD_W, SceneBuilder, type SceneElement } from "./scene";
-import { splitInterp } from "./vars";
+import { VarState, splitInterp, type GoalSpec } from "./vars";
 
 export type LintKind = "parse" | "interactive" | "bounds" | "overlap" | "crowded" | "tiny-text" | "sparse";
 
@@ -74,21 +74,57 @@ function interactiveIssues(cmd: Command, names: string[], hasFrame: boolean): st
       if (u.length && compileExprIn(p.src, [...names, ...u])) out.push(`${what} uses undefined ${u.length > 1 ? "variables" : "variable"} ${u.join(", ")}`);
     }
   };
-  if (cmd.cmd === "plot") check("plot", stripLhs(cmd.expr), ["x"]);
-  else if (cmd.cmd === "text") checkText("text", cmd.text);
+  if (cmd.cmd === "plot") {
+    check("plot", stripLhs(cmd.expr), ["x"]);
+    if (typeof cmd.from === "string") check("plot from=", cmd.from);
+    if (typeof cmd.to === "string") check("plot to=", cmd.to);
+  } else if (cmd.cmd === "text") checkText("text", cmd.text);
   else if (cmd.cmd === "point") {
     if (cmd.drag && !hasFrame) out.push("draggable point needs axes before it");
     for (const c of [cmd.px, cmd.py]) if (typeof c === "string") check("point", c);
     if (cmd.on !== undefined) check("point on=", stripLhs(cmd.on), ["x"]);
     if (cmd.label !== undefined) checkText("point label", cmd.label);
   }
+  else if (cmd.cmd === "goal") {
+    for (const s of conditionSides(cmd.condition)) check("goal", s);
+    if (!out.length && !compileCondition(cmd.condition, names)) out.push(`goal condition is unreadable: ${cmd.condition}`);
+  }
   return out;
+}
+
+/** Most combinations of values tried when checking that a goal can be reached. */
+const MAX_COMBOS = 300_000;
+
+/** A goal the student has already met, or can't meet with these controls. */
+function goalIssue(goal: GoalSpec, vars: VarState): string | null {
+  if (goal.met(vars.values)) return "goal is already met at the start";
+  // Every value of each control the goal reads: sliders, then each direction of a drag point.
+  const axes: { values: number[]; set(v: number): void }[] = [];
+  const range = (min: number, max: number, step: number) => Array.from({ length: Math.floor((max - min) / step + 1e-6) + 1 }, (_, i) => min + i * step);
+  for (const s of vars.sliders) if (goal.deps.includes(s.name)) axes.push({ values: range(s.min, s.max, s.play ? (s.max - s.min) / 1000 : s.step), set: (v) => vars.sweep(s.name, v) });
+  for (const [key, d] of vars.drags) {
+    if (!goal.deps.includes(d.xName) && !goal.deps.includes(d.yName)) continue;
+    const f = d.frame;
+    axes.push({ values: range(f.xmin, f.xmax, d.snap ?? d.gridX), set: (v) => void vars.dragTo(key, v, vars.point(key)!.y) });
+    if (!d.onFn) axes.push({ values: range(f.ymin, f.ymax, d.snap ?? d.gridY), set: (v) => void vars.dragTo(key, vars.point(key)!.x, v) });
+  }
+  if (axes.reduce((n, a) => n * a.values.length, 1) > MAX_COMBOS) return null;
+  const reachable = (i: number): boolean => {
+    if (i === axes.length) {
+      vars.settle();
+      return goal.met(vars.values);
+    }
+    return axes[i]!.values.some((v) => (axes[i]!.set(v), reachable(i + 1)));
+  };
+  return reachable(0) ? null : "goal can't be reached with these controls";
 }
 
 export function lintBoard(source: string): LintReport {
   const issues: LintIssue[] = [];
   const builder = new SceneBuilder(estimateWidth);
   let placed: Placed[] = [];
+  let vars = new VarState();
+  let goal: { spec: GoalSpec; line: number } | null = null;
 
   source.split("\n").forEach((raw, i) => {
     const line = i + 1;
@@ -102,8 +138,16 @@ export function lintBoard(source: string): LintReport {
     }
     for (const detail of interactiveIssues(cmd, builder.varNames, builder.hasFrame)) issues.push({ kind: "interactive", severity: "error", detail, line });
     for (const a of builder.push(cmd, raw)) {
-      if (a.type === "add") placed.push({ el: a.el, line, dx: 0, dy: 0 });
-      else if (a.type === "clear") placed = [];
+      if (a.type === "add") {
+        placed.push({ el: a.el, line, dx: 0, dy: 0 });
+        if (a.el.drag) vars.addDrag(a.el.key, a.el.drag);
+      } else if (a.type === "slider") vars.addSlider(a.slider);
+      else if (a.type === "goal") goal = { spec: a.goal, line };
+      else if (a.type === "clear") {
+        placed = [];
+        vars = new VarState();
+        goal = null;
+      }
       else if (a.type === "erase") placed = placed.filter((p) => p.el.key !== a.key);
       else if (a.type === "move") {
         const p = placed.find((q) => q.el.key === a.key);
@@ -111,6 +155,11 @@ export function lintBoard(source: string): LintReport {
       }
     }
   });
+
+  // TypeScript can't see that the callback above assigns it.
+  const last = goal as { spec: GoalSpec; line: number } | null;
+  const unfair = last && goalIssue(last.spec, vars);
+  if (unfair) issues.push({ kind: "interactive", severity: "error", detail: unfair, line: last.line });
 
   // Off the board.
   for (const p of placed) {

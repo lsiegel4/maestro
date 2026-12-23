@@ -49,6 +49,7 @@ export function actionTiming(a: Action): { dur: number; gap: number } {
       return { dur: 0, gap: a.seconds * 1000 };
     case "step":
     case "slider":
+    case "goal":
       return { dur: 0, gap: 0 };
   }
 }

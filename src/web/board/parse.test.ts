@@ -85,7 +85,7 @@ text 760 120 "What balances what?" size=lg color=yellow`);
 
 describe("interactive commands", () => {
   it("parses sliders with defaults left to the scene", () => {
-    expect(parseLine(`slider a -2 3 value=1 step=0.1 label="a"`)).toEqual({ cmd: "slider", name: "a", label: "a", min: -2, max: 3, value: 1, step: 0.1, color: "white" });
+    expect(parseLine(`slider a -2 3 value=1 step=0.1 label="a"`)).toEqual({ cmd: "slider", name: "a", label: "a", min: -2, max: 3, value: 1, step: 0.1, play: false, color: "white" });
     expect(parseLine(`slider Amp 0 2pi color=yellow`)).toMatchObject({ name: "amp", label: "Amp", max: 2 * Math.PI, value: undefined, step: undefined, color: "yellow" });
     expect(parseLine(`slider k 0 1 "spring constant"`)).toMatchObject({ name: "k", label: "spring constant" });
   });

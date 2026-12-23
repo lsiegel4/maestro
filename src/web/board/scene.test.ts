@@ -122,9 +122,17 @@ describe("timing", () => {
 describe("interactive scene", () => {
   const live = (as: Action[]) => added(as).filter((e) => e.live);
 
+  it("draws a plot only as far as a variable end", () => {
+    const [, , plot] = run(`axes 80 60 600 400 0 10 0 10\nslider t 0 10\nplot "x" to=t`);
+    if (plot?.type !== "add") throw new Error("no plot");
+    expect(plot.el.prims).toHaveLength(0);
+    expect(plot.el.live!.deps).toEqual(["t"]);
+    expect(plot.el.live!.build(new Map([["t", 5]])).box.w).toBeCloseTo(300, 0);
+  });
+
   it("declares sliders with a default value (min) and step", () => {
     const [a] = run(`slider a -2 3\nslider b 0 1 value=0.33 step=0.25`);
-    expect(a).toEqual({ type: "slider", slider: { name: "a", label: "a", min: -2, max: 3, value: -2, step: 0.05, color: "white" } });
+    expect(a).toEqual({ type: "slider", slider: { name: "a", label: "a", min: -2, max: 3, value: -2, step: 0.05, play: false, color: "white" } });
     expect(run(`slider b 0 1 value=0.33 step=0.25`)[0]).toMatchObject({ slider: { value: 0.25 } });
   });
 

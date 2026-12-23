@@ -112,6 +112,16 @@ export const PERSONAS: Persona[] = [
     expectVisual: true,
   },
   {
+    id: "projectile",
+    subject: "math-science",
+    opener: "Why does the angle matter when you throw a ball? I want to understand projectile motion.",
+    student: "A 16-year-old who knows speed and gravity but thinks a steeper throw always goes farther. Likes trying things out. Short replies.",
+    accuracy: 0.5,
+    overconfident: true,
+    shortAnswer: "a steeper angle goes farther",
+    expectVisual: true,
+  },
+  {
     id: "binary-trees",
     subject: "programming",
     opener: "Can you teach me binary trees? Like how you'd count the nodes in one.",

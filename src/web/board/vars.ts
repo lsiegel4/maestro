@@ -17,7 +17,26 @@ export interface SliderSpec {
   /** Starting value (already on the step grid). */
   value: number;
   step: number;
+  /** Has a play button that sweeps it from min to max. */
+  play?: boolean;
   color: ChalkColor;
+}
+
+export interface GoalSpec {
+  condition: string;
+  /** What to do, in words, shown to the student. */
+  label: string;
+  /** Variables the condition reads. */
+  deps: string[];
+  met(values: Values): boolean;
+}
+
+/** Progress on the board's goal. */
+export interface GoalState {
+  label: string;
+  reached: boolean;
+  /** Tries up to and including the first success. */
+  tries: number;
 }
 
 export interface DragSpec {
@@ -79,6 +98,11 @@ export function formatCoord(v: number, step?: number): string {
 /** Default slider step: about a hundred positions across the range, on a nice number. */
 export function defaultStep(min: number, max: number): number {
   return niceStep(max - min, 100);
+}
+
+/** How long a play button takes to sweep the range: one unit per second, within 3 to 10 seconds. */
+export function playSeconds(s: { min: number; max: number }): number {
+  return clamp(s.max - s.min, 3, 10);
 }
 
 /** Rounds to the slider's grid (counted from min, like `<input type="range">`), inside its range. */
@@ -236,6 +260,15 @@ export class VarState {
     if (this.values.get(name) === val) return false;
     this.values.set(name, val);
     return true;
+  }
+
+  /** The play button is moving a slider: set it between steps, so the motion is smooth. */
+  sweep(name: string, v: number) {
+    const s = this.sliders.find((q) => q.name === name);
+    if (!s) return;
+    const val = clamp(v, s.min, s.max);
+    this.user.set(name, val);
+    this.values.set(name, val);
   }
 
   /** Student dragged a point toward (mx, my), in math units. Returns false when it did not move. */

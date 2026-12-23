@@ -49,10 +49,11 @@ export type Command = Base &
         grid: boolean;
         color: ChalkColor;
       }
-    | { cmd: "plot"; expr: string; color: ChalkColor; from?: number; to?: number; dashed: boolean }
-    /** Coordinates are numbers or expressions over variables (`point "a" "a^2"`). */
+    | { cmd: "plot"; expr: string; color: ChalkColor; from?: number | string; to?: number | string; dashed: boolean }
+    /** Coordinates (and a plot's from/to) are numbers or expressions over variables (`point "a" "a^2"`). */
     | { cmd: "point"; px: number | string; py: number | string; label?: string; color: ChalkColor; drag: boolean; snap?: number; on?: string }
-    | { cmd: "slider"; name: string; label: string; min: number; max: number; value?: number; step?: number; color: ChalkColor }
+    | { cmd: "slider"; name: string; label: string; min: number; max: number; value?: number; step?: number; play: boolean; color: ChalkColor }
+    | { cmd: "goal"; condition: string; label: string }
     | { cmd: "highlight"; target: string; color: ChalkColor }
     | { cmd: "erase"; target: string }
     | { cmd: "move"; target: string; dx: number; dy: number }
@@ -241,7 +242,7 @@ class Args {
   }
 }
 
-const KNOWN_FLAGS = new Set(["dashed", "fill", "filled", "smooth", "closed", "both", "grid", "directed", "drag", "draggable"]);
+const KNOWN_FLAGS = new Set(["dashed", "fill", "filled", "smooth", "closed", "both", "grid", "directed", "drag", "draggable", "play"]);
 
 /** Variable names: a lowercase letter, then letters, digits or _. */
 export const VAR_NAME = /^[a-z][a-z0-9_]*$/;
@@ -272,6 +273,7 @@ function readSlider(tokens: Token[]): Extract<Command, { cmd: "slider" }> | stri
     max: max!,
     value: a.num("value"),
     step: step !== undefined && step > 0 ? Math.min(step, max! - min!) : undefined,
+    play: a.flag("play"),
     color: a.color,
   };
 }
@@ -417,7 +419,7 @@ function parseLineUnsafe(raw: string): Command | null {
         expr = bare.map((t) => (t.t === "num" ? t.raw : (t as { v: string }).v)).join(" ");
       }
       if (!expr.trim()) return null;
-      return { cmd: "plot", expr, color, from: a.num("from"), to: a.num("to"), dashed, id: ownId };
+      return { cmd: "plot", expr, color, from: a.num("from") ?? a.opt("from"), to: a.num("to") ?? a.opt("to"), dashed, id: ownId };
     }
     case "point": {
       // The first two numbers or expressions, in order; a quoted label may follow.
@@ -453,6 +455,12 @@ function parseLineUnsafe(raw: string): Command | null {
     case "slider": {
       const r = readSlider(tokens.slice(1));
       return typeof r === "string" ? null : r;
+    }
+    case "goal": {
+      const [condition, second] = a.strs;
+      const label = a.opt("label") ?? second;
+      if (!condition?.trim() || !label?.trim()) return null;
+      return { cmd: "goal", condition: condition.trim(), label: unescapeText(label).trim() };
     }
     case "highlight":
     case "erase":

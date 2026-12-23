@@ -169,12 +169,13 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
 /** Slider strip under the board (never over the drawing): native range inputs, chalk-styled. */
 function Sliders({ interact, palette }: { interact: Interact; palette: Palette }) {
   const sliders = useSyncExternalStore(interact.subscribe, interact.getSliders, interact.getSliders);
-  if (sliders.length === 0) return null;
+  const goal = useSyncExternalStore(interact.subscribe, interact.getGoal, interact.getGoal);
+  if (sliders.length === 0 && !goal) return null;
   return (
-    <div className="mb-vars" role="group" aria-label="Sliders">
-      {sliders.map(({ spec, value }) => {
+    <div className="mb-vars" role="group" aria-label={sliders.length ? "Sliders" : "Goal"}>
+      {sliders.map(({ spec, value, playing }) => {
         const shown = formatValue(value, spec.step);
-        return (
+        const slider = (
           <label key={spec.name} className="mb-var" style={{ "--mb-c": palette[spec.color] } as CSSProperties}>
             <span className="mb-var-name">{spec.label}</span>
             <input
@@ -192,7 +193,24 @@ function Sliders({ interact, palette }: { interact: Interact; palette: Palette }
             </span>
           </label>
         );
+        if (!spec.play) return slider;
+        return (
+          <div key={spec.name} className="mb-play">
+            <button type="button" className="mb-board-btn" onClick={() => interact.togglePlay(spec.name)} aria-label={`${playing ? "Pause" : "Play"} ${spec.label}`}>
+              {playing ? <PauseIcon /> : <PlayIcon />}
+            </button>
+            {slider}
+          </div>
+        );
       })}
+      {goal && (
+        <p className="mb-goal" role="status" data-reached={goal.reached || undefined}>
+          <span className="mb-goal-mark" aria-hidden="true">
+            {goal.reached && <CheckIcon />}
+          </span>
+          {goal.reached ? `Goal reached: ${goal.label}` : `Goal: ${goal.label}`}
+        </p>
+      )}
     </div>
   );
 }
@@ -274,6 +292,14 @@ function PauseIcon() {
   return (
     <svg {...iconProps}>
       <path d="M7 4.5v11M13 4.5v11" strokeWidth={2.6} />
+    </svg>
+  );
+}
+
+function CheckIcon() {
+  return (
+    <svg {...iconProps} width={12} height={12} strokeWidth={3}>
+      <path d="M4 10.5l4 4 8-9" />
     </svg>
   );
 }
