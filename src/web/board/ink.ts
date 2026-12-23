@@ -1,4 +1,4 @@
-// Student ink: pressure-aware freehand strokes in chalk yellow over the board, drawn into
+// Student ink: pressure-aware freehand strokes over the board (chalk yellow, purple on photos), drawn into
 // its own SVG overlay (same 1000x600 viewBox) so it never disturbs the board's elements.
 
 import { getStroke } from "perfect-freehand";

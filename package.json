@@ -11,10 +11,12 @@
     "node": ">=22.13"
   },
   "scripts": {
+    "predev": "node bin/check-node.mjs",
     "dev": "concurrently -k -n server,web -c cyan,magenta \"npm:dev:server\" \"npm:dev:web\"",
     "dev:server": "tsx watch --clear-screen=false src/server/index.ts",
     "dev:web": "vite",
     "build": "vite build && tsc -p tsconfig.server.json",
+    "prestart": "node bin/check-node.mjs",
     "start": "node dist/server/index.js",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p tsconfig.evals.json",
     "test": "vitest run",

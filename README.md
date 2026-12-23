@@ -18,7 +18,7 @@ A tutor that teaches instead of telling. Maestro runs on your computer and uses 
 
 You need:
 
-- [Node.js](https://nodejs.org) 22.13 or newer
+- [Node.js](https://nodejs.org) 22.13 or newer (with nvm: `nvm use`)
 - [Claude Code](https://code.claude.com) and a Claude plan that includes it. If you're not signed in, Maestro starts Claude Code's own sign-in for you.
 
 Then:

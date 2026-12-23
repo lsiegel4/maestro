@@ -11,7 +11,7 @@ import { InkSurface } from "./ink";
 import { Interact } from "./interact";
 import { whenHandFontReady } from "./measure";
 import { SceneBuilder } from "./scene";
-import { Stage, type BoardPhoto } from "./stage";
+import { PHOTO_INK, Stage, type BoardPhoto } from "./stage";
 import { DEFAULT_PALETTE, SLATE, readPalette, surfaceLayers, type Palette } from "./texture";
 import { formatValue } from "./vars";
 
@@ -86,7 +86,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
     stageRef.current = stage;
     engineRef.current = eng;
     interactRef.current = inter;
-    inkRef.current?.setPaint(stage.paint("yellow"));
+    inkRef.current?.setPaint(latest.current.photo ? PHOTO_INK : stage.paint("yellow"));
     setEngine(eng);
     setInteract(inter);
     return () => {
@@ -114,7 +114,7 @@ export const Board = forwardRef<BoardHandle, BoardProps>(function Board(props, r
   // Ink survives mode changes; it only needs the overlay element.
   useLayoutEffect(() => {
     const svg = inkSvgRef.current!;
-    const ink = new InkSurface(svg, stageRef.current?.paint("yellow") ?? colorsRef.current.palette.yellow, (has) => onInkRef.current?.(has));
+    const ink = new InkSurface(svg, latest.current.photo ? PHOTO_INK : (stageRef.current?.paint("yellow") ?? colorsRef.current.palette.yellow), (has) => onInkRef.current?.(has));
     inkRef.current = ink;
     return () => {
       ink.destroy();

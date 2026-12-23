@@ -14,6 +14,8 @@ const NS = "http://www.w3.org/2000/svg";
 /** Marks on a photo are drawn heavier, with a dark edge, so they show on any picture. */
 export const PHOTO_STROKE = 1.5;
 export const PHOTO_HALO = 3;
+/** The student's ink on a photo: a color the tutor can't use, so their marks don't mix. */
+export const PHOTO_INK = "#c39bff";
 export const PHOTO_PLATE_PAD = 8;
 const DRAW_EASE = "cubic-bezier(.4,.12,.3,1)";
 

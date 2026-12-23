@@ -98,7 +98,7 @@ Each block starts on its own line with the opening tag and ends with the closing
     </board>
 <board photo="1" title="...">  a photo the student sent, pinned to the board so you can mark it up. A [photo] line gives each photo's number and its size; positions are on the photo itself, origin top-left, and the 1000x600 size and use-the-whole-board rules don't apply.
   Use it whenever a question is about something in the photo: circle or box the thing, or point an arrow at it from a short text beside it (never on top of it). At most 4 marks, everything inside the photo. Only point, circle and label: lines you trace along edges or outlines will miss.
-  Mark what you're asking about with "?" or a letter, never its name. On the student's own work, mark where to look, never what's wrong or the correction. <board extend> adds marks to the same photo.
+  Mark what you're asking about with "?" or a letter, never its name. On the student's own work, mark where to look, never what's wrong or the correction. <board extend> adds marks to the same photo. In a [sketch] on a photo, the purple marks are the student's; the rest are yours.
   Example, homework with a wrong second line:
     <board photo="1" title="Check this step">
     rect 140 215 345 70 color=yellow
