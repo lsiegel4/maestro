@@ -158,6 +158,24 @@ describe("selectBoards", () => {
     ]);
   });
 
+  it("pins the photo a board names, counting through the chat", () => {
+    // Only a JPEG's first bytes matter: 100 x 50 and 50 x 100.
+    const jpeg = (w: number, h: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, h, 0, w, 1, 1, 0x11, 0))}`;
+    const wide = jpeg(100, 50);
+    const tall = jpeg(50, 100);
+    const board = (attrs: string) => `<board ${attrs}>\ncircle 1 2 3\n</board>`;
+    const s = withMessages(
+      msg("t0", "tutor", board('photo="1"')),
+      msg("p1", "user", "this", { meta: { images: [wide] } }),
+      msg("t1", "tutor", `${board('photo="1"')}\n${board("extend")}\n${board('title="Plain"')}`),
+      msg("p2", "user", "and this", { meta: { images: [tall] } }),
+      msg("t2", "tutor", `${board('photo="1"')}\n${board('photo="2"')}\n${board('photo="9"')}`),
+    );
+    const first = { url: wide, w: 1000, h: 500 };
+    const second = { url: tall, w: 500, h: 1000 };
+    expect(selectBoards(s).map((b) => b.photo)).toEqual([undefined, first, first, undefined, first, second, second]);
+  });
+
   it("is live only while its block is still streaming", () => {
     const s = withMessages(msg("t1", "tutor", "<board>\nrect 1 2 3 4\n", { status: "streaming" }));
     expect(selectBoards(s)[0]!.live).toBe(true);

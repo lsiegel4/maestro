@@ -3,6 +3,7 @@
 // components using them only re-render when what they show actually changed.
 
 import { parseSegments, type BlockSegment, type Segment } from "../../shared/blocks";
+import { photoSpace } from "../../shared/photos";
 import type { ChatMessage } from "../../shared/protocol";
 import { mergeSkillBlocks, type SkillMap } from "../../shared/skills";
 import type { Settings } from "../lib/suggest";
@@ -57,6 +58,22 @@ export interface BoardEntry {
   live: boolean;
   /** Predict first: the drawing stays covered until the student commits to an answer. */
   predict?: { question: string; options: string[] };
+  /** A photo from this chat pinned to the board, with the size the tutor was told. */
+  photo?: { url: string; w: number; h: number };
+}
+
+const photoCache = new Map<string, BoardEntry["photo"]>();
+
+/** `photo="2"`: the chat's second photo. A number that doesn't exist means the latest one. */
+function pinnedPhoto(attr: string | true | undefined, photos: { key: string; url: string }[]): BoardEntry["photo"] {
+  if (attr === undefined) return undefined;
+  const p = (attr === true ? undefined : photos[Number(attr) - 1]) ?? photos[photos.length - 1];
+  if (!p) return undefined;
+  if (!photoCache.has(p.key)) {
+    const size = photoSpace(p.url);
+    photoCache.set(p.key, size ? { url: p.url, ...size } : undefined);
+  }
+  return photoCache.get(p.key);
 }
 
 /** `predict="question"` with optional `options="A|B|C"` on a board or explainer. */
@@ -75,6 +92,7 @@ const sameBoard = (a: BoardEntry, b: BoardEntry) =>
   a.title === b.title &&
   a.mode === b.mode &&
   a.lineage === b.lineage &&
+  a.photo === b.photo &&
   a.predict?.question === b.predict?.question &&
   a.predict?.options.join("|") === b.predict?.options.join("|");
 
@@ -84,8 +102,10 @@ export const selectBoards = memoOnMessages<BoardEntry[]>(
   (s, prev) => {
     const out: BoardEntry[] = [];
     let last: BoardEntry | null = null;
+    const photos: { key: string; url: string }[] = [];
     for (const id of s.messageIds) {
       const m = s.messages[id];
+      m?.meta?.images?.forEach((url, i) => photos.push({ key: `${id}:${i}`, url }));
       if (!m || m.role !== "tutor") continue;
       for (const seg of segmentsOf(m)) {
         if (seg.kind !== "block" || (seg.tag !== "board" && seg.tag !== "explainer")) continue;
@@ -111,6 +131,8 @@ export const selectBoards = memoOnMessages<BoardEntry[]>(
         };
         const predict = parsePredict(seg.attrs);
         if (predict) entry.predict = predict;
+        const photo = ext ? ext.photo : pinnedPhoto(seg.attrs.photo, photos);
+        if (photo) entry.photo = photo;
         const old = prev[out.length];
         last = old && sameBoard(old, entry) && old.number === entry.number ? old : entry;
         out.push(last);

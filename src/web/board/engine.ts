@@ -6,7 +6,7 @@
 // DOM-free apart from the stage it drives, so the timing logic is unit-testable.
 
 import { parseLine, type ChalkColor } from "./parse";
-import { SceneBuilder, type Action } from "./scene";
+import { SceneBuilder, type BoardSize, type Action } from "./scene";
 import type { Measure } from "./measure";
 import { Clock } from "./clock";
 import { MAX_ANIMATED_BACKLOG, MIN_DUR_MS, actionTiming, readingTimeMs, speedFactor } from "./timing";
@@ -66,6 +66,8 @@ export interface EngineOptions {
   mode: "board" | "explainer";
   reducedMotion?: boolean;
   measure?: Measure;
+  /** Board units, when a pinned photo gives the board its shape. */
+  size?: BoardSize;
   /** Lines are held until this resolves (handwriting font loaded, so text measures right). */
   ready?: Promise<void>;
 }
@@ -75,6 +77,7 @@ export class BoardEngine {
   private mode: "board" | "explainer";
   private reduced: boolean;
   private measure?: Measure;
+  private size?: BoardSize;
   private clock = new Clock();
   private builder: SceneBuilder;
   private source = "";
@@ -104,7 +107,8 @@ export class BoardEngine {
     this.mode = opts.mode;
     this.reduced = !!opts.reducedMotion;
     this.measure = opts.measure;
-    this.builder = new SceneBuilder(opts.measure);
+    this.size = opts.size;
+    this.builder = new SceneBuilder(opts.measure, opts.size);
     this.isReady = !opts.ready;
     opts.ready?.then(() => {
       if (this.destroyed) return;
@@ -157,7 +161,7 @@ export class BoardEngine {
   private resetContent() {
     this.clock.clear();
     this.stage.reset();
-    this.builder = new SceneBuilder(this.measure);
+    this.builder = new SceneBuilder(this.measure, this.size);
     this.queue = [];
     this.busy = false;
     this.speed = 1;

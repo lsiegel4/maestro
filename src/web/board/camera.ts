@@ -62,8 +62,11 @@ export class Camera {
     private reducedMotion: () => boolean,
     /** Time constant of the follow motion (ms); about 3x this to settle. */
     private tau = 170,
+    /** A pinned photo: always in view, with little around it. */
+    private photo: Box | null = null,
   ) {
-    this.view = this.target = fitView(null, this.aspect);
+    this.seen = photo;
+    this.view = this.target = this.fit();
     this.write(this.view);
     if (typeof ResizeObserver !== "undefined") {
       this.ro = new ResizeObserver(([entry]) => {
@@ -84,7 +87,7 @@ export class Camera {
 
   /** The board was wiped (clear, reset, explainer jump). */
   reset(instant: boolean) {
-    this.seen = null;
+    this.seen = this.photo;
     this.retarget(instant);
   }
 
@@ -93,8 +96,12 @@ export class Camera {
     this.ro?.disconnect();
   }
 
+  private fit(): Box {
+    return fitView(this.seen, this.aspect, this.photo ? { pad: 12 } : {});
+  }
+
   private retarget(instant: boolean) {
-    this.target = fitView(this.seen, this.aspect);
+    this.target = this.fit();
     if (instant || this.reducedMotion() || typeof requestAnimationFrame === "undefined") {
       cancelAnimationFrame(this.raf);
       this.raf = 0;

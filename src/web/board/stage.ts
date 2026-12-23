@@ -7,10 +7,14 @@ import katex from "katex";
 import { chalkEllipse, rng, type Box, type Pt } from "./geometry";
 import { LINE_HEIGHT } from "./measure";
 import type { ChalkColor } from "./parse";
-import { BOARD_H, BOARD_W, type Action, type EqPrim, type Prim, type SceneElement, type StrokePrim, type TextPrim } from "./scene";
+import { BOARD_W, FULL_SIZE, type Action, type BoardSize, type EqPrim, type Prim, type SceneElement, type StrokePrim, type TextPrim } from "./scene";
 import { GRAIN_UNITS, grainUrl, type Palette } from "./texture";
 
 const NS = "http://www.w3.org/2000/svg";
+/** Marks on a photo are drawn heavier, with a dark edge, so they show on any picture. */
+export const PHOTO_STROKE = 1.5;
+export const PHOTO_HALO = 3;
+export const PHOTO_PLATE_PAD = 8;
 const DRAW_EASE = "cubic-bezier(.4,.12,.3,1)";
 
 function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number> = {}): SVGElementTagNameMap[K] {
@@ -27,8 +31,14 @@ interface Entry {
   offset: Pt;
 }
 
+/** A photo pinned to the board; it fills the board from the top-left corner. */
+export interface BoardPhoto extends BoardSize {
+  url: string;
+}
+
 export class Stage {
   readonly svg: SVGSVGElement;
+  private size: BoardSize;
   private patterns: SVGDefsElement;
   private temp: SVGDefsElement;
   private titleLayer: SVGGElement;
@@ -46,9 +56,12 @@ export class Stage {
   constructor(
     host: HTMLElement,
     private palette: Palette,
+    private slate: string,
     private prefix: string,
+    private photo: BoardPhoto | null = null,
   ) {
-    this.svg = svg("svg", { viewBox: `0 0 ${BOARD_W} ${BOARD_H}`, class: "mb-svg", role: "img", "aria-label": "Chalkboard" });
+    this.size = photo ?? FULL_SIZE;
+    this.svg = svg("svg", { viewBox: `0 0 ${this.size.w} ${this.size.h}`, class: "mb-svg", role: "img", "aria-label": "Chalkboard" });
     this.patterns = svg("defs");
     this.temp = svg("defs");
     this.titleLayer = svg("g", { class: "mb-title" });
@@ -63,8 +76,25 @@ export class Stage {
       p.append(img);
       this.patterns.append(p);
     }
+    if (photo) this.pin(photo);
     host.append(this.svg);
     this.canAnimate = typeof Element !== "undefined" && typeof Element.prototype.animate === "function";
+  }
+
+  private pin(photo: BoardPhoto) {
+    const area = { x: -200, y: -200, width: photo.w + 400, height: photo.h + 400 };
+    const halo = svg("filter", { id: `${this.prefix}-halo`, filterUnits: "userSpaceOnUse", ...area });
+    const merge = svg("feMerge");
+    merge.append(svg("feMergeNode", { in: "edge" }), svg("feMergeNode", { in: "SourceGraphic" }));
+    halo.append(
+      svg("feMorphology", { in: "SourceAlpha", operator: "dilate", radius: PHOTO_HALO, result: "wide" }),
+      svg("feFlood", { "flood-color": this.slate, "flood-opacity": 0.8 }),
+      svg("feComposite", { in2: "wide", operator: "in", result: "edge" }),
+      merge,
+    );
+    this.patterns.append(halo);
+    this.layer.setAttribute("filter", `url(#${this.prefix}-halo)`);
+    this.svg.insertBefore(svg("image", { href: photo.url, width: photo.w, height: photo.h, preserveAspectRatio: "none" }), this.titleLayer);
   }
 
   private patternId(c: ChalkColor) {
@@ -305,7 +335,7 @@ export class Stage {
           d: p.d,
           fill: "none",
           stroke: this.paint(p.color),
-          "stroke-width": p.width,
+          "stroke-width": this.photo ? p.width * PHOTO_STROKE : p.width,
           "stroke-linecap": "round",
           "stroke-linejoin": "round",
           "stroke-opacity": p.alpha,
@@ -316,10 +346,18 @@ export class Stage {
       case "fill":
         return svg("path", { d: p.d, fill: this.paint(p.color), "fill-opacity": p.alpha, stroke: "none" });
       case "text":
-        return this.textNode(p);
+        return this.photo ? this.plate(p, this.textNode(p)) : this.textNode(p);
       case "eq":
         return this.eqNode(p);
     }
+  }
+
+  /** Text on a photo sits on a slate label. */
+  private plate(p: TextPrim, text: SVGTextElement): SVGGElement {
+    const g = svg("g");
+    const pad = PHOTO_PLATE_PAD;
+    g.append(svg("rect", { x: p.box.x - pad, y: p.box.y - pad / 2, width: p.box.w + pad * 2, height: p.box.h + pad, rx: 8, fill: this.slate, "fill-opacity": 0.9 }), text);
+    return g;
   }
 
   private textNode(p: TextPrim): SVGTextElement {
@@ -391,7 +429,7 @@ export class Stage {
     }
     // Dashed strokes already use stroke-dasharray, so reveal them through a mask instead.
     const id = `${this.prefix}-m${this.uid++}`;
-    const mask = svg("mask", { id, maskUnits: "userSpaceOnUse", x: -200, y: -200, width: BOARD_W + 400, height: BOARD_H + 400 });
+    const mask = svg("mask", { id, maskUnits: "userSpaceOnUse", x: -200, y: -200, width: this.size.w + 400, height: this.size.h + 400 });
     const mp = svg("path", { d: p.d, fill: "none", stroke: "#fff", "stroke-width": p.width + 8, "stroke-linecap": "round", "stroke-linejoin": "round" });
     mask.append(mp);
     this.temp.append(mask);

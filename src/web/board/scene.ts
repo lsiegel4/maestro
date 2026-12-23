@@ -33,6 +33,18 @@ import { type DragSpec, type GoalSpec, type SliderSpec, type Values, defaultStep
 
 export const BOARD_W = 1000;
 export const BOARD_H = 600;
+
+/** Board units: 1000x600, or a pinned photo's shape. */
+export interface BoardSize {
+  w: number;
+  h: number;
+}
+export const FULL_SIZE: BoardSize = { w: BOARD_W, h: BOARD_H };
+
+/** What placing text needs: how wide it is, and the board it must stay on. */
+interface Pen extends BoardSize {
+  measure: Measure;
+}
 const MARGIN = 8;
 
 export const STROKE_W = 3.6;
@@ -142,7 +154,16 @@ export class SceneBuilder {
   /** Declared variables in order, with starting values and display steps. */
   private vars = new Map<string, { value: number; step?: number }>();
 
-  constructor(private measure: Measure = measureText) {}
+  private pen: Pen;
+
+  /** On a pinned photo, a point without axes sits at board units (y down, like every other mark). */
+  private photoFrame: Frame | null = null;
+
+  /** `size` is a pinned photo's; leave it out for an ordinary board. */
+  constructor(measure: Measure = measureText, size?: BoardSize) {
+    this.pen = { measure, ...(size ?? FULL_SIZE) };
+    if (size) this.photoFrame = { x: 0, y: size.h, w: size.w, h: -size.h, xmin: 0, xmax: size.w, ymin: 0, ymax: size.h };
+  }
 
   /** Variables declared so far (sliders, then `p.x`/`p.y` of draggable points). */
   get varNames(): string[] {
@@ -220,7 +241,7 @@ export class SceneBuilder {
   /** A title element (not part of the source), drawn small in the top-left corner. */
   static title(text: string, measure: Measure = measureText): SceneElement {
     const size = 17;
-    const t = textBlock(text.split("\n").slice(0, 1), 18, 24, size, "start", "dim", measure, 0.8);
+    const t = textBlock(text.split("\n").slice(0, 1), 18, 24, size, "start", "dim", { measure, ...FULL_SIZE }, 0.8);
     return { key: 0, kind: "title", prims: [t], box: t.box, shape: "box" };
   }
 
@@ -263,7 +284,7 @@ export class SceneBuilder {
   }
 
   private build(cmd: Command, r: Rand, key: number): (Built & { live?: Live; drag?: DragSpec }) | null {
-    const m = this.measure;
+    const m = this.pen;
     switch (cmd.cmd) {
       case "text": {
         const make = (text: string): Built => {
@@ -278,7 +299,7 @@ export class SceneBuilder {
         const size = FONT_SIZE[cmd.size];
         const w = estimateTexWidth(cmd.tex) * size;
         const h = size * (/\\frac|\\dfrac|\\sum|\\int|\\over/.test(cmd.tex) ? 2.3 : 1.35);
-        const fit = fitBox(cmd.x, cmd.y, w, h, cmd.align);
+        const fit = fitBox(cmd.x, cmd.y, w, h, cmd.align, m);
         const prim: EqPrim = { t: "eq", x: fit.x, y: fit.y, tex: cmd.tex, size, anchor: cmd.align, color: cmd.color, box: fit.box };
         return { prims: [prim], box: fit.box, shape: "box" };
       }
@@ -352,7 +373,7 @@ export class SceneBuilder {
       case "node": {
         const size = 24;
         const lines = cmd.label.split("\n");
-        const tw = Math.max(...lines.map((l) => m(l, size)));
+        const tw = Math.max(...lines.map((l) => m.measure(l, size)));
         const w = Math.max(56, tw + 40);
         const h = lines.length * size * LINE_HEIGHT + 22;
         const x = cmd.x - w / 2;
@@ -393,7 +414,7 @@ export class SceneBuilder {
         return { ...first, live: { deps, build: draw } };
       }
       case "point": {
-        const f = this.frame;
+        const f = this.frame ?? (cmd.drag ? null : this.photoFrame);
         return f ? this.point(cmd, f, key) : null;
       }
       default:
@@ -402,7 +423,7 @@ export class SceneBuilder {
   }
 
   private point(cmd: Extract<Command, { cmd: "point" }>, f: Frame, key: number): (Built & { live?: Live; drag?: DragSpec }) | null {
-    const m = this.measure;
+    const m = this.pen;
     const coord = (v: number | string) => (typeof v === "number" ? { deps: [] as string[], bind: () => () => v } : this.compile(v, false));
     const cx = coord(cmd.px);
     const cy = coord(cmd.py);
@@ -514,7 +535,7 @@ export class SceneBuilder {
     const boxes = [ptsBox(shaft)];
     if (cmd.label) {
       const mid = shaft[Math.floor(shaft.length / 2)]!;
-      const t = sideLabel(a, b, cmd.label, 20, cmd.color, this.measure, mid);
+      const t = sideLabel(a, b, cmd.label, 20, cmd.color, this.pen, mid);
       prims.push(t);
       boxes.push(t.box);
     }
@@ -554,32 +575,32 @@ function circlePts(cx: number, cy: number, r: number): Pt[] {
 }
 
 /** Positions a w*h box for an anchor point, nudged to stay on the board. */
-function fitBox(x: number, y: number, w: number, h: number, anchor: Align): { x: number; y: number; box: Box } {
+function fitBox(x: number, y: number, w: number, h: number, anchor: Align, board: BoardSize): { x: number; y: number; box: Box } {
   let left = anchor === "start" ? x : anchor === "middle" ? x - w / 2 : x - w;
-  if (w <= BOARD_W - 2 * MARGIN) left = clampN(left, MARGIN, BOARD_W - MARGIN - w);
+  if (w <= board.w - 2 * MARGIN) left = clampN(left, MARGIN, board.w - MARGIN - w);
   let top = y - h / 2;
-  if (h <= BOARD_H - 2 * MARGIN) top = clampN(top, MARGIN, BOARD_H - MARGIN - h);
+  if (h <= board.h - 2 * MARGIN) top = clampN(top, MARGIN, board.h - MARGIN - h);
   const ax = anchor === "start" ? left : anchor === "middle" ? left + w / 2 : left + w;
   return { x: ax, y: top + h / 2, box: { x: left, y: top, w, h } };
 }
 
-function textBlock(lines: string[], x: number, y: number, size: number, anchor: Align, color: ChalkColor, m: Measure, alpha = 0.95): TextPrim {
-  const w = Math.max(0, ...lines.map((l) => m(l, size)));
+function textBlock(lines: string[], x: number, y: number, size: number, anchor: Align, color: ChalkColor, m: Pen, alpha = 0.95): TextPrim {
+  const w = Math.max(0, ...lines.map((l) => m.measure(l, size)));
   const h = lines.length * size * LINE_HEIGHT;
-  const fit = fitBox(x, y, w, h, anchor);
+  const fit = fitBox(x, y, w, h, anchor, m);
   return { t: "text", x: fit.x, y: fit.y, lines, size, anchor, color, alpha, box: fit.box };
 }
 
 /** Shrinks a centered label a little when it would overflow its shape. */
-function labelSizeFor(label: string, avail: number, m: Measure): number {
+function labelSizeFor(label: string, avail: number, m: Pen): number {
   const longest = label.split("\n").reduce((a, b) => (b.length > a.length ? b : a), "");
-  const w = m(longest, LABEL_SIZE);
+  const w = m.measure(longest, LABEL_SIZE);
   if (w <= avail - 12 || avail <= 0) return LABEL_SIZE;
   return Math.max(16, (LABEL_SIZE * (avail - 12)) / w);
 }
 
 /** Label beside the midpoint of a->b: above horizontal-ish lines, right of vertical-ish ones. */
-function sideLabel(a: Pt, b: Pt, text: string, size: number, color: ChalkColor, m: Measure, mid?: Pt): TextPrim {
+function sideLabel(a: Pt, b: Pt, text: string, size: number, color: ChalkColor, m: Pen, mid?: Pt): TextPrim {
   const len = dist(a, b) || 1;
   const ux = (b[0] - a[0]) / len;
   const uy = (b[1] - a[1]) / len;
@@ -590,7 +611,7 @@ function sideLabel(a: Pt, b: Pt, text: string, size: number, color: ChalkColor, 
     if (ny > 0) (nx = -nx), (ny = -ny); // want above
   } else if (nx < 0) (nx = -nx), (ny = -ny); // want right
   const lines = text.split("\n");
-  const w = Math.max(...lines.map((l) => m(l, size)));
+  const w = Math.max(...lines.map((l) => m.measure(l, size)));
   const h = lines.length * size * LINE_HEIGHT;
   const place = (sx: number, sy: number) => {
     const anchor: Align = sx > 0.35 ? "start" : sx < -0.35 ? "end" : "middle";
@@ -598,7 +619,7 @@ function sideLabel(a: Pt, b: Pt, text: string, size: number, color: ChalkColor, 
     const x = c[0] + sx * gap;
     const y = c[1] + sy * (gap + h / 2);
     const left = anchor === "start" ? x : anchor === "middle" ? x - w / 2 : x - w;
-    const fits = left >= MARGIN && left + w <= BOARD_W - MARGIN && y - h / 2 >= MARGIN && y + h / 2 <= BOARD_H - MARGIN;
+    const fits = left >= MARGIN && left + w <= m.w - MARGIN && y - h / 2 >= MARGIN && y + h / 2 <= m.h - MARGIN;
     return { x, y, anchor, fits };
   };
   let p = place(nx, ny);
@@ -610,21 +631,21 @@ function sideLabel(a: Pt, b: Pt, text: string, size: number, color: ChalkColor, 
 }
 
 /** Label up and to the right of a dot, flipped left near the right edge. */
-function cornerLabel(x: number, y: number, text: string, color: ChalkColor, m: Measure, gap = 12): TextPrim {
+function cornerLabel(x: number, y: number, text: string, color: ChalkColor, m: Pen, gap = 12): TextPrim {
   const size = 21;
-  const w = m(text, size);
-  const right = x + gap + w <= BOARD_W - MARGIN;
+  const w = m.measure(text, size);
+  const right = x + gap + w <= m.w - MARGIN;
   return textBlock(text.split("\n"), right ? x + gap : x - gap, y - gap - 4, size, right ? "start" : "end", color, m);
 }
 
-function table(cmd: Extract<Command, { cmd: "table" }>, r: Rand, m: Measure) {
+function table(cmd: Extract<Command, { cmd: "table" }>, r: Rand, m: Pen) {
   const size = FONT_SIZE[cmd.size];
   const rows = cmd.rows;
   const cols = Math.max(...rows.map((row) => row.length));
   const padX = size * 0.75;
   const rowH = size * 1.75;
   const colW: number[] = [];
-  for (let c = 0; c < cols; c++) colW.push(Math.max(size * 1.5, ...rows.map((row) => m(row[c] ?? "", size))) + padX * 2);
+  for (let c = 0; c < cols; c++) colW.push(Math.max(size * 1.5, ...rows.map((row) => m.measure(row[c] ?? "", size))) + padX * 2);
   const totalW = colW.reduce((s, v) => s + v, 0);
   const totalH = rowH * rows.length;
   const x0 = cmd.x;
@@ -661,7 +682,7 @@ function table(cmd: Extract<Command, { cmd: "table" }>, r: Rand, m: Measure) {
   return { prims, box: { x: x0, y: y0, w: totalW, h: totalH }, shape: "box" as Shape };
 }
 
-function axes(cmd: Extract<Command, { cmd: "axes" }>, r: Rand, m: Measure) {
+function axes(cmd: Extract<Command, { cmd: "axes" }>, r: Rand, m: Pen) {
   const f: Frame = { x: cmd.x, y: cmd.y, w: cmd.w, h: cmd.h, xmin: cmd.xmin, xmax: cmd.xmax, ymin: cmd.ymin, ymax: cmd.ymax };
   const color = cmd.color;
   // Axes cross at the origin when it is in range, else sit on the frame's edge.
@@ -702,7 +723,7 @@ function axes(cmd: Extract<Command, { cmd: "axes" }>, r: Rand, m: Measure) {
   let td = "";
   let tlen = 0;
   const labels: TextPrim[] = [];
-  const xLabelsBelow = ay + 30 <= BOARD_H;
+  const xLabelsBelow = ay + 30 <= m.h;
   for (const v of xt) {
     const [sx] = toScreen(f, v, 0);
     if (v === 0 && Math.abs(sx - ax) < 1) continue;
@@ -723,10 +744,10 @@ function axes(cmd: Extract<Command, { cmd: "axes" }>, r: Rand, m: Measure) {
   prims.push(...labels);
 
   if (cmd.xlabel) {
-    const w = m(cmd.xlabel, 22);
+    const w = m.measure(cmd.xlabel, 22);
     const endX = cmd.x + cmd.w + 12;
     const t =
-      endX + 10 + w <= BOARD_W - MARGIN
+      endX + 10 + w <= m.w - MARGIN
         ? textBlock([cmd.xlabel], endX + 10, ay, 22, "start", color, m)
         : textBlock([cmd.xlabel], endX, ay + (xLabelsBelow ? 44 : -40), 22, "end", color, m);
     prims.push(t);

@@ -105,6 +105,14 @@ text 660 160 "slope at P: {2P.x}" size=lg color=pink
 - What the student sets goes to the tutor with their next message as a hidden note:
   `[board] On "title", the student set: a = 1.5, b = 0; P = (2, 4)`.
 
+**Photos.** `<board photo="2" title="...">` pins the chat's second photo to the board, and the
+commands draw on top of it. Photos are numbered through a chat in the order they were sent.
+With each new one the tutor gets a hidden note with its number and size:
+`[photo] This is photo 2: on a board it is 750 wide x 1000 tall.` That size is the board's
+canvas: the photo's shape with its longer side 1000 (`src/shared/photos.ts`). Marks get a
+dark edge and text a slate label so they show on any picture, and `point` needs no axes: it
+sits at board units. An unknown number pins the latest photo; with no photos in the chat it's a plain board.
+
 **Predict first.** Either tag takes `predict="question"` and an optional
 `options="A|B|C"` (2-5 choices; without it the student types a free-text guess). The
 board panel hides the drawing behind the question until the student commits, then
