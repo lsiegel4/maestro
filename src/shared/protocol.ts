@@ -69,6 +69,12 @@ export const MAX_PHOTOS = 4;
 /** Most folders shared on one message. */
 export const MAX_FOLDERS = 4;
 
+/** Where a looked-up picture is from; the link names its author and license. */
+export interface PictureSource {
+  name: string;
+  url: string;
+}
+
 export type MessageKind = "quiz-result" | "exercise-result" | "worked-result" | "teachback-result" | "choice" | "sketch";
 
 export interface MessageMeta {
@@ -79,6 +85,8 @@ export interface MessageMeta {
   image?: string;
   /** Photos the student attached: JPEG/PNG/WebP data URLs, already shrunk in the browser. */
   images?: string[];
+  /** On a tutor message: `images` are pictures the tutor looked up, and this says where each is from. */
+  sources?: PictureSource[];
   /** PDFs the student attached. The tutor reads their pages from the chat's folder. */
   files?: Attachment[];
   /** Folders the student shared with this chat (the tutor may read them, never change them). */

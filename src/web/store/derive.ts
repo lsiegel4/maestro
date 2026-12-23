@@ -4,7 +4,7 @@
 
 import { parseSegments, type BlockSegment, type Segment } from "../../shared/blocks";
 import { photoSpace } from "../../shared/photos";
-import type { ChatMessage } from "../../shared/protocol";
+import type { ChatMessage, PictureSource } from "../../shared/protocol";
 import { mergeSkillBlocks, type SkillMap } from "../../shared/skills";
 import type { Settings } from "../lib/suggest";
 import type { State } from "./store";
@@ -59,19 +59,25 @@ export interface BoardEntry {
   /** Predict first: the drawing stays covered until the student commits to an answer. */
   predict?: { question: string; options: string[] };
   /** A photo from this chat pinned to the board, with the size the tutor was told. */
-  photo?: { url: string; w: number; h: number };
+  photo?: { url: string; w: number; h: number; /** Set for a picture the tutor looked up. */ source?: PictureSource };
+}
+
+interface PhotoRef {
+  key: string;
+  url: string;
+  source?: PictureSource;
 }
 
 const photoCache = new Map<string, BoardEntry["photo"]>();
 
 /** `photo="2"`: the chat's second photo. A number that doesn't exist means the latest one. */
-function pinnedPhoto(attr: string | true | undefined, photos: { key: string; url: string }[]): BoardEntry["photo"] {
+function pinnedPhoto(attr: string | true | undefined, photos: PhotoRef[]): BoardEntry["photo"] {
   if (attr === undefined) return undefined;
   const p = (attr === true ? undefined : photos[Number(attr) - 1]) ?? photos[photos.length - 1];
   if (!p) return undefined;
   if (!photoCache.has(p.key)) {
     const size = photoSpace(p.url);
-    photoCache.set(p.key, size ? { url: p.url, ...size } : undefined);
+    photoCache.set(p.key, size ? { url: p.url, ...size, source: p.source } : undefined);
   }
   return photoCache.get(p.key);
 }
@@ -102,10 +108,10 @@ export const selectBoards = memoOnMessages<BoardEntry[]>(
   (s, prev) => {
     const out: BoardEntry[] = [];
     let last: BoardEntry | null = null;
-    const photos: { key: string; url: string }[] = [];
+    const photos: PhotoRef[] = [];
     for (const id of s.messageIds) {
       const m = s.messages[id];
-      m?.meta?.images?.forEach((url, i) => photos.push({ key: `${id}:${i}`, url }));
+      m?.meta?.images?.forEach((url, i) => photos.push({ key: `${id}:${i}`, url, source: m.meta?.sources?.[i] }));
       if (!m || m.role !== "tutor") continue;
       for (const seg of segmentsOf(m)) {
         if (seg.kind !== "block" || (seg.tag !== "board" && seg.tag !== "explainer")) continue;

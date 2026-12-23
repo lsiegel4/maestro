@@ -158,9 +158,10 @@ describe("selectBoards", () => {
     ]);
   });
 
+  const jpeg = (w: number, h: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, h, 0, w, 1, 1, 0x11, 0))}`;
+
   it("pins the photo a board names, counting through the chat", () => {
     // Only a JPEG's first bytes matter: 100 x 50 and 50 x 100.
-    const jpeg = (w: number, h: number) => `data:image/jpeg;base64,${btoa(String.fromCharCode(0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, h, 0, w, 1, 1, 0x11, 0))}`;
     const wide = jpeg(100, 50);
     const tall = jpeg(50, 100);
     const board = (attrs: string) => `<board ${attrs}>\ncircle 1 2 3\n</board>`;
@@ -174,6 +175,15 @@ describe("selectBoards", () => {
     const first = { url: wide, w: 1000, h: 500 };
     const second = { url: tall, w: 500, h: 1000 };
     expect(selectBoards(s).map((b) => b.photo)).toEqual([undefined, first, first, undefined, first, second, second]);
+  });
+
+  it("numbers a picture the tutor looked up after the student's photos, with its source", () => {
+    const source = { name: "Wikipedia", url: "https://en.wikipedia.org/wiki/File:Brain.jpg" };
+    const s = withMessages(
+      msg("p1", "user", "this", { meta: { images: [jpeg(100, 50)] } }),
+      msg("t1", "tutor", '<board photo="2">\n</board>\n<board photo="1">\n</board>', { meta: { images: [jpeg(50, 100)], sources: [source] } }),
+    );
+    expect(selectBoards(s).map((b) => [b.photo?.w, b.photo?.source])).toEqual([[500, source], [1000, undefined]]);
   });
 
   it("is live only while its block is still streaming", () => {

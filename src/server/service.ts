@@ -21,6 +21,7 @@ import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
 import { gradeCard, newCardState } from "./review.js";
 import { collectHistory, historyNote } from "./history.js";
 import { photoNote } from "../shared/photos.js";
+import { findPicture, PICTURE_TOOL } from "./pictures.js";
 import { PHOTO_DATA_URL, PNG_DATA_URL } from "./validate.js";
 import { cancelFolderPick, checkFolder, describeFolderToolUse, folderNote, pickFolder, readableDirs, shareFolders, sharedFolders } from "./folders.js";
 import { speechEngine } from "./speech-model.js";
@@ -36,6 +37,8 @@ const MAX_WARM = 3;
 const IDLE_MS = 10 * 60_000;
 const INTERRUPT_GRACE_MS = 3000;
 const TITLE_MAX = 48;
+/** Picture lookups per reply: a wrong one may be tried again, but not forever. */
+const MAX_LOOKUPS = 3;
 
 /** First line of plain text, cut at a word boundary near 48 chars. */
 export function makeTitle(text: string): string {
@@ -64,6 +67,8 @@ interface Turn {
   activity?: string;
   /** A tool ran since the last text: the next text starts a new paragraph. */
   afterTool?: boolean;
+  /** Pictures looked up in this reply. */
+  lookups?: number;
   /** Text received but not yet broadcast (deltas arriving in the same tick are coalesced). */
   pending: string;
   flushQueued: boolean;
@@ -104,6 +109,10 @@ export class MaestroService {
   private log: (line: string) => void;
   private systemPrompt: string;
   private voice: VoiceHub;
+  /** Where Claude Code reaches the picture tool ("http://127.0.0.1:4317/mcp/"), once the server listens. */
+  toolBase?: string;
+  /** Each tutor process's secret key for the tool, and the chat it works for (null: a spare). */
+  private toolKeys = new Map<string, { id: string | null }>();
 
   constructor(private opts: ServiceOptions) {
     this.store = opts.store;
@@ -413,10 +422,12 @@ export class MaestroService {
     rt.proc = undefined;
     this.evictFor(row.id);
 
+    const tool = this.toolFor({ id: row.id });
     const proc: ClaudeProcess = new ClaudeProcess({
       bin: this.bin!,
       cwd: this.opts.workspace,
       env: this.env,
+      toolUrl: tool.url,
       model: row.model,
       effort: row.effort,
       systemPrompt: this.systemPrompt,
@@ -424,7 +435,10 @@ export class MaestroService {
       resume: row.claudeStarted,
       readDirs,
       onEvent: (ev) => this.onEvent(row.id, proc, ev),
-      onExit: (info) => this.onExit(row.id, proc, info),
+      onExit: (info) => {
+        tool.release();
+        this.onExit(row.id, proc, info);
+      },
     });
     rt.proc = proc;
     this.emitStatus(row.id);
@@ -440,10 +454,12 @@ export class MaestroService {
     if (cur) void cur.proc.stop();
     const owner = { id: null as string | null };
     const claudeSessionId = randomUUID();
+    const tool = this.toolFor(owner);
     const proc: ClaudeProcess = new ClaudeProcess({
       bin: this.bin!,
       cwd: this.opts.workspace,
       env: this.env,
+      toolUrl: tool.url,
       model,
       effort,
       systemPrompt: this.systemPrompt,
@@ -452,6 +468,7 @@ export class MaestroService {
       // Until adopted there is no turn, so events are ignored; afterwards they route to the owner.
       onEvent: (ev) => owner.id && this.onEvent(owner.id, proc, ev),
       onExit: (info) => {
+        tool.release();
         if (owner.id) this.onExit(owner.id, proc, info);
         else if (this.spare?.proc === proc) this.spare = undefined;
       },
@@ -488,6 +505,42 @@ export class MaestroService {
         this.emitStatus(id);
       }
     }
+  }
+
+  // ---- pictures ----
+
+  private toolFor(owner: { id: string | null }) {
+    const key = randomUUID();
+    this.toolKeys.set(key, owner);
+    return { url: this.toolBase && this.toolBase + key, release: () => void this.toolKeys.delete(key) };
+  }
+
+  knowsToolKey(key: string): boolean {
+    return this.toolKeys.has(key);
+  }
+
+  /** The tutor's picture tool: finds the picture, adds it to the reply being written as the chat's
+   *  next photo, and shows it to the tutor so it can pin it and mark it up. */
+  async lookUpPicture(key: string, article: string): Promise<({ type: "text"; text: string } | { type: "image"; data: string; mimeType: string })[]> {
+    const text = (t: string) => [{ type: "text" as const, text: t }];
+    const sessionId = this.toolKeys.get(key)?.id;
+    const turn = sessionId ? this.runtimes.get(sessionId)?.turn : undefined;
+    if (!sessionId || !turn) return text("Pictures can only be looked up while replying.");
+    turn.lookups = (turn.lookups ?? 0) + 1;
+    if (turn.lookups > MAX_LOOKUPS) return text("No more pictures for this reply. Carry on without one.");
+    const found = await findPicture(article);
+    if (this.runtimes.get(sessionId)?.turn !== turn) return text("The reply was stopped.");
+    if ("problem" in found) return text(found.problem);
+
+    const meta = (turn.tutor.meta ??= {});
+    const before = this.photosBefore(sessionId, false) + (meta.images?.length ?? 0);
+    meta.images = [...(meta.images ?? []), found.dataUrl];
+    meta.sources = [...(meta.sources ?? []), found.source];
+    // The browser needs the picture before the board that pins it.
+    this.flush(sessionId, turn);
+    this.opts.broadcast({ t: "message.added", message: { ...turn.tutor, meta: { ...meta } } });
+    const [, mimeType, data] = PHOTO_DATA_URL.exec(found.dataUrl)!;
+    return [...text(`${photoNote([found.dataUrl], before)} It is the main picture of the Wikipedia article "${found.article}".`), { type: "image", data: data!, mimeType: mimeType! }];
   }
 
   // ---- turns ----
@@ -582,9 +635,9 @@ export class MaestroService {
     if (!proc.send(content)) this.finishTurn(sessionId, "error", CRASH_MESSAGE);
   }
 
-  /** Photos in the chat so far. A retry is already saved: leave out the message being sent again. */
+  /** Photos in the chat so far, the student's and looked-up ones. A retry is already saved: leave out the message being sent again. */
   private photosBefore(sessionId: string, retry: boolean): number {
-    const sent = this.store.listMessages(sessionId).filter((m) => m.role === "user");
+    const sent = this.store.listMessages(sessionId);
     if (retry) sent.pop();
     return sent.reduce((n, m) => n + (m.meta?.images?.length ?? 0), 0);
   }
@@ -624,7 +677,11 @@ export class MaestroService {
         }
         return;
       case "tool":
-        turn.activity = describeFolderToolUse(sharedFolders(sessionId), ev.name, ev.input) ?? describeToolUse(sessionId, ev.name, ev.input);
+        // Not which picture: its name may be what the student is about to be asked.
+        turn.activity =
+          ev.name === PICTURE_TOOL
+            ? "Looking for a picture"
+            : (describeFolderToolUse(sharedFolders(sessionId), ev.name, ev.input) ?? describeToolUse(sessionId, ev.name, ev.input));
         turn.afterTool = true;
         this.emitStatus(sessionId);
         return;

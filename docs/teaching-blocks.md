@@ -111,7 +111,13 @@ With each new one the tutor gets a hidden note with its number and size:
 `[photo] This is photo 2: on a board it is 750 wide x 1000 tall.` That size is the board's
 canvas: the photo's shape with its longer side 1000 (`src/shared/photos.ts`). Marks get a
 dark edge and text a slate label so they show on any picture, and `point` needs no axes: it
-sits at board units. An unknown number pins the latest photo; with no photos in the chat it's a plain board.
+sits at board units. An unknown number pins the latest photo; with no photos in the chat
+it's a plain board.
+
+The tutor can also look up a picture: its one tool, `picture`, takes the title of an English
+Wikipedia article and returns that article's main picture (freely licensed ones only). It joins
+the chat as the next photo, saved with the tutor's message, and the board shows a link to its
+source. Only the title is sent to Wikipedia (`src/server/pictures.ts`).
 
 **Predict first.** Either tag takes `predict="question"` and an optional
 `options="A|B|C"` (2-5 choices; without it the student types a free-text guess). The

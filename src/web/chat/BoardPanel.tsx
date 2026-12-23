@@ -88,6 +88,7 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
     }
   }
 
+  const source = gated ? undefined : shown.photo?.source;
   const showBack = !!pinned && pinned !== latest;
   // On phones Draw sits in the bar above the board, so the board doesn't cost a row of tools.
   const drawButton = (
@@ -144,12 +145,17 @@ export function BoardPanel({ narrow }: { narrow: boolean }) {
             You predicted: <strong>{prediction}</strong>
           </p>
         )}
-        {(!narrow || ink || showBack) && (
+        {(!narrow || ink || showBack || source) && (
           <div className="board-tools">
             {showBack && (
               <button type="button" className="text-button" onClick={() => pinBoard(null)}>
                 Back to the latest board
               </button>
+            )}
+            {source && (
+              <a className="text-button" href={source.url} target="_blank" rel="noreferrer">
+                Picture from {source.name}
+              </a>
             )}
             <span className="spacer" />
             {ink && (

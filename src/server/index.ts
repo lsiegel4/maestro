@@ -11,6 +11,7 @@ import { Store } from "./db.js";
 import { createStaticHandler, defaultWebRoot } from "./http.js";
 import { isAllowedHost, isAllowedOrigin } from "./security.js";
 import { clearStaging } from "./materials.js";
+import { createToolHandler, TOOL_PATH } from "./pictures.js";
 import { MaestroService } from "./service.js";
 import { parseClientMsg } from "./validate.js";
 
@@ -41,7 +42,12 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
   clearStaging();
   const service = new MaestroService({ store, workspace: workspaceDir(), broadcast, log });
 
-  const server = createServer(createStaticHandler(opts.webRoot ?? defaultWebRoot()));
+  const serveStatic = createStaticHandler(opts.webRoot ?? defaultWebRoot());
+  const serveTool = createToolHandler((key, article) => service.lookUpPicture(key, article), (key) => service.knowsToolKey(key));
+  const server = createServer((req, res) => {
+    if (!req.url?.startsWith(TOOL_PATH)) return serveStatic(req, res);
+    serveTool(req, res).catch(() => res.destroy());
+  });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   let port = opts.port ?? serverPort();
 
@@ -84,6 +90,7 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
   });
   port = (server.address() as AddressInfo).port;
   const url = `http://${HOST}:${port}`;
+  service.toolBase = url + TOOL_PATH;
 
   let closing: Promise<void> | undefined;
   const close = () =>

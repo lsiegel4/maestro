@@ -7,7 +7,7 @@ A tutor that teaches instead of telling. Maestro runs on your computer and uses 
 ## What it does
 
 - **Socratic lessons** in math and science, programming, and humanities and languages. Start from a topic, or from a problem you're stuck on.
-- **Teaching tools instead of walls of text:** a chalkboard with drawings and step-by-step animations, quizzes (typed math is graded by value, so 1/2 and 0.5 both count), JavaScript and Python exercises that run in the browser, worked examples with steps left for you, "predict first" questions, and explaining an idea back to a confused classmate.
+- **Teaching tools instead of walls of text:** a chalkboard with drawings, step-by-step animations, your photos and pictures from Wikipedia, quizzes (typed math is graded by value, so 1/2 and 0.5 both count), JavaScript and Python exercises that run in the browser, worked examples with steps left for you, "predict first" questions, and explaining an idea back to a confused classmate.
 - **Spaced review:** a short warm-up of review cards each time you open the app, timed so you see things just before you'd forget them.
 - **Memory:** the tutor sees a short summary of your past lessons and mistakes, and a skill map tracks your progress.
 - **Your own material:** attach photos and PDFs, or give the tutor read-only access to a code folder so it can teach from your own projects.
@@ -37,7 +37,7 @@ For development, `npm run dev` runs the server and a live-reloading UI at http:/
 
 ## Your data
 
-Maestro keeps your chats, review cards and files on your computer, in `~/.maestro` (set `MAESTRO_HOME` to move it). What you share in a lesson, including files the tutor reads, goes to Claude through Claude Code, like any Claude Code session. Your voice never leaves your computer. Maestro never sees your Claude password or login tokens.
+Maestro keeps your chats, review cards and files on your computer, in `~/.maestro` (set `MAESTRO_HOME` to move it). What you share in a lesson, including files the tutor reads, goes to Claude through Claude Code, like any Claude Code session. Your voice never leaves your computer. When the tutor looks up a picture, the name of a Wikipedia article is sent to Wikipedia. Maestro never sees your Claude password or login tokens.
 
 ## Credits
 
