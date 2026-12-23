@@ -9,7 +9,7 @@ import { Markdown } from "../lib/markdown";
 import { retryLastTurn } from "../store/actions";
 import { segmentsOf, selectAwaitingReply } from "../store/derive";
 import { useStore } from "../store/store";
-import { BoardChip, Choices, InteractiveBlock, RememberNote, SkillsNote } from "./blocks";
+import { BoardChip, Choices, InteractiveBlock, RememberNote, SkillsNote, VerdictCard } from "./blocks";
 import { useStickToBottom } from "./hooks";
 import { pageCount } from "./Attachments";
 import { DownIcon, FileIcon, FolderIcon } from "./icons";
@@ -94,7 +94,10 @@ function SegmentBlock({ seg, m, isLast }: { seg: BlockSegment; m: ChatMessage; i
     case "exercise":
     case "worked":
     case "teachback":
+    case "mastery":
       return <InteractiveBlock kind={seg.tag} messageId={m.id} seg={seg} />;
+    case "verdict":
+      return <VerdictCard messageId={m.id} index={seg.index} isLast={isLast && m.status !== "streaming"} />;
     case "choices":
       return isLast && seg.closed ? <Choices body={seg.body} disabled={m.status === "streaming"} /> : null;
     case "skills":
@@ -177,7 +180,7 @@ function Waiting() {
 const SKETCH_PREFIX = "[sketch] The student drew on the board.";
 
 const StudentMessage = memo(function StudentMessage({ text, meta }: { text: string; meta?: ChatMessage["meta"] }) {
-  if (meta?.kind === "quiz-result" || meta?.kind === "exercise-result") {
+  if (meta?.kind === "quiz-result" || meta?.kind === "exercise-result" || meta?.kind === "mastery-result") {
     return (
       <div className="msg student">
         <p className="record">{meta.display ?? (meta.kind === "quiz-result" ? "Answered the quiz" : "Submitted the exercise")}</p>
@@ -232,6 +235,8 @@ export function describeReply(segs: Segment[]): string {
     else if (s.tag === "exercise") parts.push("There is an exercise.");
     else if (s.tag === "worked") parts.push("There is a worked example to step through.");
     else if (s.tag === "teachback") parts.push("You're asked to explain it to a classmate.");
+    else if (s.tag === "mastery") parts.push("There is a mastery check you can take.");
+    else if (s.tag === "verdict") parts.push("Your mastery check is marked.");
     else if (s.tag === "board" || s.tag === "explainer") parts.push(s.attrs.predict ? "Make a prediction to see the board." : "The board was updated.");
     else if (s.tag === "choices") {
       const opts = s.body.split("\n").map((x) => x.trim()).filter(Boolean);

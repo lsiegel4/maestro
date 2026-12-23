@@ -2,7 +2,7 @@
 // teaching blocks (see docs/teaching-blocks.md). Pure and cheap enough to rerun on
 // every token: replies are short, and keeping it stateless avoids sync bugs.
 
-export const BLOCK_TAGS = ["board", "explainer", "quiz", "exercise", "worked", "teachback", "choices", "skills", "remember"] as const;
+export const BLOCK_TAGS = ["board", "explainer", "quiz", "exercise", "worked", "teachback", "choices", "skills", "remember", "mastery", "verdict"] as const;
 export type BlockTag = (typeof BLOCK_TAGS)[number];
 
 export interface TextSegment {

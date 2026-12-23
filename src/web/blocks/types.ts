@@ -17,4 +17,6 @@ export interface InteractiveBlockProps {
    *  render a compact, locked "done" state showing this summary. */
   submittedDisplay?: string;
   onSubmit(result: BlockResult): void;
+  /** The student is in a part that needs the message box and the board out of the way. */
+  onActive?(active: boolean): void;
 }

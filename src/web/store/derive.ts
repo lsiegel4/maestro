@@ -5,6 +5,7 @@
 import { parseSegments, type BlockSegment, type Segment } from "../../shared/blocks";
 import { photoSpace } from "../../shared/photos";
 import type { ChatMessage, PictureSource } from "../../shared/protocol";
+import { selectVerdicts, type Verdict } from "../../shared/mastery";
 import { mergeSkillBlocks, type SkillMap } from "../../shared/skills";
 import type { Settings } from "../lib/suggest";
 import type { State } from "./store";
@@ -180,12 +181,25 @@ export const selectSkillMap = memoOnMessages<SkillMap | null>(
   sameSkillMap,
 );
 
+// ---------------------------------------------------------------- mastery check
+
+const NO_VERDICTS: Verdict[] = [];
+
+export const selectMastery = memoOnMessages<Verdict[]>(
+  (s) => {
+    const all = selectVerdicts(s.messageIds.flatMap((id) => s.messages[id] ?? []), segmentsOf);
+    return all.length ? all : NO_VERDICTS;
+  },
+  NO_VERDICTS,
+  (a, b) => JSON.stringify(a) === JSON.stringify(b),
+);
+
 // ---------------------------------------------------------------- results
 
 const EMPTY_RESULTS: Record<string, string> = {};
 
 /** ref ("<tutorMessageId>:<blockIndex>") -> display text of the student's submitted result. */
-const RESULT_KINDS = new Set<string>(["quiz-result", "exercise-result", "worked-result", "teachback-result"]);
+const RESULT_KINDS = new Set<string>(["quiz-result", "exercise-result", "worked-result", "teachback-result", "mastery-result"]);
 
 export const selectResults = memoOnMessages<Record<string, string>>(
   (s) => {

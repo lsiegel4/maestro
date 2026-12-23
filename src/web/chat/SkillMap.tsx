@@ -2,8 +2,8 @@
 // When a level changes during the chat, a quiet one-time note appears next to it.
 
 import { useEffect, useRef, useState } from "react";
-import { setSkillsOpen } from "../store/actions";
-import { LEVEL_MEANING, selectSkillMap, type SkillMap as SkillMapData } from "../store/derive";
+import { askMastery, setSkillsOpen } from "../store/actions";
+import { LEVEL_MEANING, selectBusy, selectMastery, selectSkillMap, type SkillMap as SkillMapData } from "../store/derive";
 import { useStore } from "../store/store";
 import { LevelPips } from "./blocks";
 import { usePopover } from "./hooks";
@@ -27,6 +27,8 @@ export function SkillMapButton() {
   const sessionId = useStore((s) => s.currentId);
   const open = useStore((s) => s.skillsOpen);
   const { buttonRef, panelRef } = usePopover(open, setSkillsOpen);
+  const mastered = useStore((s) => !!selectMastery(s).at(-1)?.mastered);
+  const cantAsk = useStore((s) => s.checking || selectBusy(s));
   const [cue, setCue] = useState<{ text: string; n: number } | null>(null);
   const prev = useRef({ sessionId, map });
 
@@ -63,7 +65,7 @@ export function SkillMapButton() {
         type="button"
         className="skills-button"
         aria-expanded={open}
-        aria-label={`Skill map for ${topic}: ${solid} of ${n} skills solid. ${open ? "Close" : "Open"}`}
+        aria-label={`Skill map for ${topic}: ${mastered ? "mastered" : `${solid} of ${n} skills solid`}. ${open ? "Close" : "Open"}`}
         onClick={() => setSkillsOpen(!open)}
       >
         <span className="skills-topic">{topic}</span>
@@ -71,7 +73,7 @@ export function SkillMapButton() {
           <span className="meter-fill" style={{ transform: `scaleX(${progress})` }} />
         </span>
         <span className="skills-count" aria-hidden="true">
-          {solid}/{n}
+          {mastered ? "Mastered" : `${solid}/${n}`}
         </span>
       </button>
       {open && (
@@ -89,9 +91,14 @@ export function SkillMapButton() {
               </li>
             ))}
           </ul>
-          <button type="button" className="text-button" onClick={() => setSkillsOpen(false)}>
-            Close
-          </button>
+          <div className="skills-foot">
+            <button type="button" className="button small" disabled={cantAsk} onClick={askMastery}>
+              {mastered ? "Take the check again" : "Take the mastery check"}
+            </button>
+            <button type="button" className="text-button" onClick={() => setSkillsOpen(false)}>
+              Close
+            </button>
+          </div>
         </div>
       )}
     </div>

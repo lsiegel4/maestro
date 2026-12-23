@@ -90,6 +90,11 @@ CREATE TABLE IF NOT EXISTS paused_topics (
   topic TEXT PRIMARY KEY,
   paused_at INTEGER NOT NULL
 );
+-- Topics whose mastery check the student passed (topicKey), and when.
+CREATE TABLE IF NOT EXISTS mastered_topics (
+  topic TEXT PRIMARY KEY,
+  mastered_at INTEGER NOT NULL
+);
 -- Topics saved to practice together; topics is a JSON array of names.
 CREATE TABLE IF NOT EXISTS card_groups (
   id TEXT PRIMARY KEY,
@@ -313,6 +318,21 @@ export class Store {
   setTopicPaused(topic: string, paused: boolean, now: number): void {
     if (paused) this.db.prepare("INSERT OR IGNORE INTO paused_topics (topic, paused_at) VALUES (?, ?)").run(topicKey(topic), now);
     else this.db.prepare("DELETE FROM paused_topics WHERE topic = ?").run(topicKey(topic));
+  }
+
+  /** The student passed the topic's mastery check: its cards leave the warm-up. Cards may carry a
+   *  slightly different topic name than the check: a chat with only one card topic means that one. */
+  setTopicMastered(topic: string, sessionId: string, now: number): void {
+    const own = (this.db.prepare("SELECT DISTINCT topic FROM cards WHERE session_id = ?").all(sessionId) as { topic: string }[]).map((r) => topicKey(r.topic));
+    const names = new Set(own);
+    const key = !names.has(topicKey(topic)) && names.size === 1 ? own[0]! : topicKey(topic);
+    this.db.prepare("INSERT OR REPLACE INTO mastered_topics (topic, mastered_at) VALUES (?, ?)").run(key, now);
+    this.setTopicPaused(key, true, now);
+  }
+
+  masteredTopics(): Record<string, number> {
+    const rows = this.db.prepare("SELECT topic, mastered_at AS at FROM mastered_topics").all() as { topic: string; at: number }[];
+    return Object.fromEntries(rows.map((r) => [r.topic, r.at]));
   }
 
   groups(): CardGroup[] {

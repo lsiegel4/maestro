@@ -128,11 +128,11 @@ class MockSocket implements SocketLike {
     { id: "k2", topic: "How recursion works", front: "What must each recursive call do to its input?", back: "Move it closer to the base case, or it never gets there." },
     { id: "k3", topic: "Spanish preterite vs. imperfect", front: "“Cuando era niño, ___ (jugar) al fútbol.” Which tense, and why?", back: "Imperfect (jugaba): a habit in the past, with no clear start or end." },
   ];
-  private deck = { cards: [] as ReviewCard[], paused: [] as string[], groups: [] as CardGroup[] };
+  private deck = { cards: [] as ReviewCard[], paused: [] as string[], mastered: {} as Record<string, number>, groups: [] as CardGroup[] };
   private cardsList(): ServerMsg {
     if (!this.deck.cards.length) this.deck.cards = this.cards.slice();
     const due = Date.now();
-    return { t: "cards.list", cards: this.deck.cards.map((c) => ({ ...c, due, forgot: c.id === "k2" })), paused: this.deck.paused, groups: this.deck.groups };
+    return { t: "cards.list", cards: this.deck.cards.map((c) => ({ ...c, due, forgot: c.id === "k2" })), paused: this.deck.paused, mastered: this.deck.mastered, groups: this.deck.groups };
   }
   private reviewStatus(): ServerMsg {
     return { t: "review.status", due: this.cards.length, total: 3, nextDue: this.cards.length ? null : Date.now() + 86_400_000 };

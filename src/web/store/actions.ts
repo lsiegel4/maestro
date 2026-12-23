@@ -371,6 +371,12 @@ export function gradeReviewCard(cardId: string, rating: ReviewRating): void {
   send({ t: "review.grade", cardId, rating });
 }
 
+/** The student asks for the mastery check from the skill map. */
+export function askMastery(): void {
+  setSkillsOpen(false);
+  sendMessage("[mastery check] The student asks to take the mastery check now.", { kind: "choice", display: "I'd like to take the mastery check." });
+}
+
 export function endReview(): void {
   useStore.setState({ reviewCards: null });
   checkReview();

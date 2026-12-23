@@ -129,6 +129,21 @@ describe("review cards", () => {
     expect(store.dueCards(later, 8).map((c) => c.id)).toEqual(["c1", "c2"]);
   });
 
+  it("marks a topic mastered and pauses its cards, finding them under a close name", () => {
+    store.createSession(session("s1", 1));
+    add("c1", "Q1"); // topic "Buoyancy"
+    store.setTopicMastered("Why things float", "s1", 7);
+    expect(store.masteredTopics()).toEqual({ buoyancy: 7 });
+    expect(store.pausedTopics()).toEqual(["buoyancy"]);
+    // Two card topics in the chat: no guessing.
+    store.addCard({ id: "c2", sessionId: "s1", topic: "Density", front: "Q2", back: "A", ...newCardState(5), createdAt: 5 });
+    store.setTopicMastered("Pressure", "s1", 8);
+    store.setTopicMastered(" density", "s1", 9);
+    store.setTopicPaused("Density", false, 10);
+    expect(store.masteredTopics()).toEqual({ buoyancy: 7, pressure: 8, density: 9 });
+    expect(store.pausedTopics()).toEqual(["buoyancy", "pressure"]);
+  });
+
   it("edits a card's wording without moving it, and deletes one card", () => {
     store.createSession(session("s1", 1));
     add("c1", "Q1");

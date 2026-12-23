@@ -1,17 +1,19 @@
 // Inline teaching blocks owned by the conversation: board chips, quick replies, skill notes,
 // and the wrapper that connects quiz/exercise blocks to the transcript.
 
-import { memo, useCallback, useMemo } from "react";
+import { memo, useCallback, useMemo, useState } from "react";
 import type { BlockSegment } from "../../shared/blocks";
 import type { MessageKind } from "../../shared/protocol";
 import { parseRememberCards } from "../../shared/review";
 import { ExerciseBlock } from "../blocks/ExerciseBlock";
+import { CheckIcon } from "../blocks/icons";
+import { MasteryBlock } from "../blocks/MasteryBlock";
 import { QuizBlock } from "../blocks/QuizBlock";
 import { TeachBackBlock } from "../blocks/TeachBackBlock";
 import { WorkedBlock } from "../blocks/WorkedBlock";
 import type { BlockResult } from "../blocks/types";
-import { sendMessage, setSkillsOpen, showBoard } from "../store/actions";
-import { LEVEL_MEANING, parseSkillLines, selectBoards, selectPredictGate, selectResults } from "../store/derive";
+import { newChat, openCards, sendMessage, setSkillsOpen, showBoard } from "../store/actions";
+import { LEVEL_MEANING, parseSkillLines, selectBoards, selectMastery, selectPredictGate, selectResults } from "../store/derive";
 import { useStore, type State } from "../store/store";
 
 // ---------------------------------------------------------------- board chip
@@ -114,7 +116,60 @@ export function LevelPips({ level }: { level: number }) {
   );
 }
 
-// ---------------------------------------------------------------- quiz / exercise / worked / teachback
+// ---------------------------------------------------------------- how the mastery check went
+
+export function VerdictCard({ messageId, index, isLast }: { messageId: string; index: number; isLast: boolean }) {
+  const v = useStore((s) => selectMastery(s).find((x) => x.messageId === messageId && x.index === index));
+  const [later, setLater] = useState(false);
+  if (!v) return null;
+  const passed = v.marks.filter((m) => m.pass).length;
+  const missed = v.marks.length - passed;
+  return (
+    <section className="mb-slip" aria-label="How the mastery check went">
+      <h3 className="ms-title">
+        {v.mastered ? `${v.topic || "This topic"}: mastered` : `${passed} of ${v.marks.length}${missed ? `. ${missed === 1 ? "One part" : `${missed} parts`} to go over` : ""}`}
+      </h3>
+      {v.mastered && <p className="mb-muted">{passed} of {passed}, on your own.</p>}
+      <ul className="ms-marks">
+        {[...v.marks].sort((a, b) => Number(b.pass) - Number(a.pass)).map((m) => (
+          <li key={m.skill} className="ms-mark" data-pass={m.pass || undefined}>
+            <span className="ms-mark-icon" role="img" aria-label={m.pass ? "Solid" : "Not solid yet"}>
+              {m.pass && <CheckIcon />}
+            </span>
+            <span>
+              <span className="ms-mark-skill">{m.skill}</span>
+              {m.note && <span className="ms-mark-note">{m.note}</span>}
+            </span>
+          </li>
+        ))}
+      </ul>
+      {v.mastered && <p className="mb-muted">The topic is done. Its cards leave your warm-up, and you can bring them back anytime from Cards.</p>}
+      {missed > 0 && <p className="mb-muted">The topic stays open. Once you've gone over {missed === 1 ? "this part, the next check asks only about it" : "these parts, the next check asks only about them"}.</p>}
+      {v.mastered && (
+        <div className="mb-actions ms-start">
+          <button type="button" className="mb-btn mb-btn-primary" onClick={newChat}>
+            Start something new
+          </button>
+          <button type="button" className="mb-btn" onClick={openCards}>
+            See it in Cards
+          </button>
+        </div>
+      )}
+      {missed > 0 && isLast && !later && (
+        <div className="mb-actions ms-start">
+          <button type="button" className="mb-btn mb-btn-primary" onClick={() => sendMessage("Let's go over what I missed.", { kind: "choice" })}>
+            Go over it now
+          </button>
+          <button type="button" className="mb-btn" onClick={() => setLater(true)}>
+            Later
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}
+
+// ---------------------------------------------------------------- quiz / exercise / worked / teachback / mastery
 
 function sameAttrs(a: Record<string, string | true>, b: Record<string, string | true>): boolean {
   const ka = Object.keys(a);
@@ -127,7 +182,10 @@ const INTERACTIVE = {
   exercise: { Block: ExerciseBlock, result: "exercise-result" },
   worked: { Block: WorkedBlock, result: "worked-result" },
   teachback: { Block: TeachBackBlock, result: "teachback-result" },
+  mastery: { Block: MasteryBlock, result: "mastery-result" },
 } as const satisfies Record<string, { Block: unknown; result: MessageKind }>;
+
+const setChecking = (checking: boolean) => useStore.setState({ checking });
 
 export type InteractiveKind = keyof typeof INTERACTIVE;
 
@@ -153,7 +211,7 @@ export const InteractiveBlock = memo(
     const Block = INTERACTIVE[kind].Block;
     return (
       <div className="block-slot" data-kind={kind}>
-        <Block body={seg.body} attrs={seg.attrs} closed={seg.closed} truncated={seg.truncated} submittedDisplay={submitted} onSubmit={onSubmit} />
+        <Block body={seg.body} attrs={seg.attrs} closed={seg.closed} truncated={seg.truncated} submittedDisplay={submitted} onSubmit={onSubmit} onActive={setChecking} />
       </div>
     );
   },

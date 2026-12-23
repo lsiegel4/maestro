@@ -10,6 +10,7 @@ A tutor that teaches instead of telling. Maestro runs on your computer and uses 
 - **Teaching tools instead of walls of text:** a chalkboard with drawings, step-by-step animations, your photos and pictures from Wikipedia, quizzes (typed math is graded by value, so 1/2 and 0.5 both count), JavaScript and Python exercises that run in the browser, worked examples with steps left for you, "predict first" questions, and explaining an idea back to a confused classmate.
 - **Spaced review:** a short warm-up of review cards each time you open the app, timed so you see things just before you'd forget them.
 - **Memory:** the tutor sees a short summary of your past lessons and mistakes, and a skill map tracks your progress.
+- **Mastery check:** a short final check on a topic, with no hints. Pass it and the topic is done; miss something and you go back to just that part.
 - **Your own material:** attach photos and PDFs, or give the tutor read-only access to a code folder so it can teach from your own projects.
 - **Voice typing:** speak instead of typing. Your speech is turned into text on your computer (English only for now).
 - **Your choice of speed:** Haiku, Sonnet or Opus, and how long the tutor thinks before it answers.
