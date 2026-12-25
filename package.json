@@ -4,6 +4,7 @@
   "private": true,
   "type": "module",
   "description": "A tutor that teaches instead of telling. Runs locally and drives your own Claude Code login.",
+  "license": "MIT",
   "bin": {
     "maestro": "bin/maestro.mjs"
   },

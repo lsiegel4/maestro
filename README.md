@@ -1,5 +1,3 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
-
 # Maestro
 
 A tutor that teaches instead of telling. Maestro runs on your computer and uses your own Claude Code login. It asks questions, lets you work things out, and never just hands you the answer.
@@ -34,11 +32,15 @@ npm start
 
 Open http://127.0.0.1:4317 in your browser. So far Maestro has been tested on macOS with Chrome.
 
+Lessons use your Claude plan's usage limits, like any Claude Code session. If you use an Anthropic API key instead of a plan, you pay for what you use.
+
+To update: `git pull`, `npm install`, `npm run build`, then `npm start`. Found a problem? [Open an issue](https://github.com/lsiegel4/maestro/issues).
+
 For development, `npm run dev` runs the server and a live-reloading UI at http://localhost:5317.
 
 ## Your data
 
-Maestro keeps your chats, review cards and files on your computer, in `~/.maestro` (set `MAESTRO_HOME` to move it). What you share in a lesson, including files the tutor reads, goes to Claude through Claude Code, like any Claude Code session. Your voice never leaves your computer. When the tutor looks up a picture, the name of a Wikipedia article is sent to Wikipedia. Maestro never sees your Claude password or login tokens.
+Maestro keeps your chats, review cards and files on your computer, in `~/.maestro` (set `MAESTRO_HOME` to move it). What you share in a lesson, including files the tutor reads, goes to Claude through Claude Code, like any Claude Code session. Your voice never leaves your computer. When the tutor looks up a picture, the name of a Wikipedia article is sent to Wikipedia. Python exercises download Python for the browser from jsDelivr, and voice typing downloads its speech model (about 109 MB) from GitHub the first time you use the mic. Maestro never sees your Claude password or login tokens.
 
 ## Credits
 
@@ -49,3 +51,9 @@ Voice typing runs on your computer with:
 - [Silero VAD](https://github.com/snakers4/silero-vad) (MIT) to find the pauses.
 
 Created in [T3 Code](https://t3.codes).
+
+Maestro is an independent project, not made or endorsed by Anthropic.
+
+## License
+
+[MIT](LICENSE)
