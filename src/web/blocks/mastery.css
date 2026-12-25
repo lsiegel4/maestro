@@ -1,0 +1,99 @@
+/* <mastery>: the check's questions, and <verdict>: how it went. */
+
+.mb-slip .ms-title {
+  margin: 0 0 var(--s-1);
+  font-size: var(--text-lg);
+  line-height: 1.3;
+}
+
+.mb-actions.ms-start {
+  justify-content: flex-start;
+}
+
+.ms-declined {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-2) var(--s-3);
+  padding-block: var(--s-3);
+}
+
+.ms-steps {
+  display: flex;
+  gap: 5px;
+  margin-bottom: var(--s-4);
+}
+
+.ms-steps > span {
+  flex: 1;
+  height: 5px;
+  border-radius: 3px;
+  background: var(--paper-3);
+}
+
+.ms-steps > span[data-on] {
+  background: var(--ink);
+}
+
+.ms-q {
+  font-size: 1.1875rem;
+  line-height: 1.45;
+}
+
+.mb-slip .ms-answers {
+  margin: var(--s-2) 0 0;
+  padding-left: 1.3em;
+}
+
+.ms-answers p:last-child {
+  margin-bottom: var(--s-3);
+  color: var(--ink-2);
+  white-space: pre-wrap;
+}
+
+.mb-slip .ms-marks.ms-marks {
+  margin: var(--s-3) 0 var(--s-4);
+  padding: 0;
+  list-style: none;
+}
+
+.ms-mark {
+  display: flex;
+  gap: 10px;
+  margin: 0;
+  padding: 10px 0;
+  border-top: 1px solid var(--rule);
+}
+
+.ms-mark-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-top: 2px;
+  border: 1.5px dashed var(--ink-3);
+  border-radius: 50%;
+}
+
+.ms-mark[data-pass] .ms-mark-icon {
+  border: 0;
+  background: var(--right-bg);
+  color: var(--right);
+}
+
+.ms-mark-skill {
+  display: block;
+  font-weight: 600;
+}
+
+.ms-mark-note {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--text-sm);
+}
+
+.ms-mark-note::first-letter {
+  text-transform: uppercase;
+}

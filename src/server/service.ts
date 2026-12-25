@@ -2,6 +2,7 @@
 // WebSocket layer hands in parsed ClientMsgs and a broadcast function.
 import { randomUUID } from "node:crypto";
 import { parseSegments, plainText } from "../shared/blocks.js";
+import { selectVerdicts } from "../shared/mastery.js";
 import { parseRememberCards, REVIEW_BATCH } from "../shared/review.js";
 import {
   DEFAULT_EFFORT,
@@ -371,7 +372,7 @@ export class MaestroService {
   }
 
   private cardsList(): ServerMsg {
-    return { t: "cards.list", cards: this.store.allCards(), paused: this.store.pausedTopics(), groups: this.store.groups() };
+    return { t: "cards.list", cards: this.store.allCards(), paused: this.store.pausedTopics(), mastered: this.store.masteredTopics(), groups: this.store.groups() };
   }
 
   /** Every tab sees the change; the warm-up counts may have moved too. */
@@ -396,6 +397,14 @@ export class MaestroService {
       }
     }
     if (added) this.opts.broadcast(this.reviewStatus());
+  }
+
+  /** A reply that passed the student's mastery check finishes the topic. */
+  private saveMastery(sessionId: string, messageId: string, title: string): void {
+    const v = selectVerdicts(this.store.listMessages(sessionId), (m) => parseSegments(m.text, true)).findLast((x) => x.messageId === messageId);
+    if (!v?.mastered) return;
+    this.store.setTopicMastered(v.topic || title, sessionId, Date.now());
+    this.cardsChanged();
   }
 
   // ---- processes ----
@@ -791,6 +800,7 @@ export class MaestroService {
       this.store.saveMessage(turn.tutor);
       this.store.updateSession(sessionId, { updatedAt: Date.now() });
       this.saveCards(sessionId, turn.tutor.text, saved.title);
+      if (status === "done" && turn.tutor.text.includes("<verdict")) this.saveMastery(sessionId, turn.tutor.id, saved.title);
     }
     const end = performance.now();
     const timing = { ttftMs: turn.firstTokenAt ? Math.round(turn.firstTokenAt - turn.sentAt) : undefined, totalMs: Math.round(end - turn.sentAt) };

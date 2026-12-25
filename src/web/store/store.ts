@@ -62,6 +62,8 @@ export interface State {
   /** Bumped when a chip asks the board panel to show itself (expands it on narrow screens). */
   boardTick: number;
   skillsOpen: boolean;
+  /** A mastery check is being answered: the message box and the board (it may hold hints) are hidden. */
+  checking: boolean;
   /** Tools and techniques the student asked to see more of. */
   more: LearningPref[];
   /** Spaced review queue counts (null until the server reports them). */
@@ -70,8 +72,8 @@ export interface State {
   reviewCards: ReviewCard[] | null;
   /** The Cards screen shows in place of the start screen. */
   cardsOpen: boolean;
-  /** Every card, paused topics (topicKey) and saved groups, for the Cards screen (null until loaded). */
-  deck: { cards: CardInfo[]; paused: string[]; groups: CardGroup[] } | null;
+  /** Every card, paused and mastered topics (topicKey) and saved groups, for the Cards screen (null until loaded). */
+  deck: { cards: CardInfo[]; paused: string[]; mastered: Record<string, number>; groups: CardGroup[] } | null;
   /** A practice round in progress (round tells rounds apart): practice never moves the review schedule. */
   practice: { cards: ReviewCard[]; round: number } | null;
   /** Predictions the student locked in before seeing a board, by board key. */
@@ -111,6 +113,7 @@ export function initialState(): State {
     boardPin: null,
     boardTick: 0,
     skillsOpen: false,
+    checking: false,
     more: normalizePrefs(load<unknown>(MORE_KEY, [])),
     review: null,
     reviewCards: null,
@@ -269,7 +272,7 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
       return { reviewCards: msg.cards };
 
     case "cards.list":
-      return { deck: { cards: msg.cards, paused: msg.paused, groups: msg.groups } };
+      return { deck: { cards: msg.cards, paused: msg.paused, mastered: msg.mastered, groups: msg.groups } };
 
     case "folder.result":
     case "voice.preparing":

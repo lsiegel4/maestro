@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 import { MAX_FIELD, MAX_GROUP_NAME, type CardInfo } from "../../shared/review";
 import { cardMeta, cardsOfTopics, defaultGroupName, groupTopics, topicMeta, type Topic } from "../lib/cards";
 import { deleteCard, deleteGroup, editCard, pauseTopic, saveGroup, startPractice } from "../store/actions";
+import { shortDate } from "../lib/time";
 import { useStore } from "../store/store";
 import { useNow } from "./hooks";
 import { ChevronIcon, CloseIcon, PencilIcon, TrashIcon } from "./icons";
@@ -36,8 +37,8 @@ function CardList() {
   if (!deck) return <main className="start" aria-busy="true" />;
 
   const live = deck.cards.filter((c) => !deletes.ids.has(c.id));
-  const topics = groupTopics(deck.cards, deck.paused);
-  const liveTopics = groupTopics(live, deck.paused);
+  const topics = groupTopics(deck.cards, deck.paused, deck.mastered);
+  const liveTopics = groupTopics(live, deck.paused, deck.mastered);
   const pickedTopics = topics.filter((t) => picked.has(t.key));
   const toggle = (set: ReadonlySet<string>, key: string) => {
     const next = new Set(set);
@@ -133,7 +134,10 @@ function TopicSection({
         <input type="checkbox" className="deck-check" checked={picked} onChange={onPick} aria-label={`Pick ${topic.name} to practice with other topics`} />
         <button type="button" className="deck-topic-open" aria-expanded={open} aria-controls={listId} onClick={onToggle}>
           <span className="deck-topic-text">
-            <span className="deck-topic-name">{topic.name}</span>
+            <span className="deck-topic-name">
+              {topic.name}
+              {topic.masteredAt && <span className="deck-tag done">Mastered {shortDate(topic.masteredAt, now)}</span>}
+            </span>
             <span className="deck-topic-meta">{topicMeta(live, topic.paused, now)}</span>
           </span>
           <span className="deck-chevron" data-open={open || undefined}>

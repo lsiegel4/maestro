@@ -12,7 +12,7 @@ renderers (`src/web/board`, `src/web/blocks`). Change all three together.
 
 - A block opens with a line that is exactly `<tag attr="value" ...>` and closes with
   a line that is exactly `</tag>`. Leading/trailing whitespace on those lines is ignored.
-- Known tags: `board`, `explainer`, `quiz`, `exercise`, `worked`, `teachback`, `choices`, `skills`, `remember`.
+- Known tags: `board`, `explainer`, `quiz`, `exercise`, `worked`, `teachback`, `choices`, `skills`, `remember`, `mastery`, `verdict`.
   Anything else is plain text.
 - Text outside blocks is light Markdown: paragraphs, `**bold**`, `*italic*`,
   `` `code` ``, fenced code blocks, `-` lists, inline math `$...$`, display math `$$...$$`.
@@ -226,6 +226,34 @@ one JSON object (a plain-text body is taken as the prompt).
   explanation and the points (see `formatTeachBackResult` in `src/web/blocks/teachback.ts`).
   The tutor answers as the classmate with one naive follow-up at the biggest gap, or
   confirms and adds a `<remember>` card once every point is covered.
+
+## `<mastery>` and `<verdict>`
+
+The final check on a topic. The tutor offers it when every subskill is at 4 or 5, or the
+student asks for it from the skill map.
+
+```
+<mastery topic="Quadratic equations">
+{"questions":[{"skill":"Factoring","kind":"Solve it from scratch","q":"Solve $x^2-5x+6=0$ by factoring.","rubric":"x = 2 and x = 3"}]}
+</mastery>
+```
+
+- Questions show one at a time, typed answers only, no feedback. The message box and the board
+  are hidden meanwhile. Stopping early sends nothing.
+- All answers go back together as `[mastery check] topic` (`formatAnswers` in
+  `src/shared/mastery.ts`). `retry` marks a second try at a small slip: `[mastery check, second try]`.
+- The tutor marks every skill asked about, `Skill = pass (note)` or `Skill = miss (note)`:
+
+```
+<verdict topic="Quadratic equations">
+Factoring = pass (solved one from scratch)
+Square roots of both sides = miss (Sam's work has a gap you didn't spot)
+</verdict>
+```
+
+- The app decides whether the topic is mastered (`selectVerdicts`): the verdict must follow
+  submitted answers, pass everything and cover every skill asked about, or on a recheck everything
+  missed last time. The topic is then marked mastered and its cards leave the warm-up.
 
 ## `<choices>`
 

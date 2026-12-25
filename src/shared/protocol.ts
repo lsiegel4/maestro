@@ -75,7 +75,7 @@ export interface PictureSource {
   url: string;
 }
 
-export type MessageKind = "quiz-result" | "exercise-result" | "worked-result" | "teachback-result" | "choice" | "sketch";
+export type MessageKind = "quiz-result" | "exercise-result" | "worked-result" | "teachback-result" | "mastery-result" | "choice" | "sketch";
 
 export interface MessageMeta {
   kind?: MessageKind;
@@ -178,8 +178,9 @@ export type ServerMsg =
   | { t: "tutor.done"; sessionId: string; messageId: string; status: MessageStatus; error?: string; timing?: TurnTiming }
   | { t: "review.status"; due: number; total: number; nextDue: number | null }
   | { t: "review.cards"; cards: ReviewCard[] }
-  /** Every card, oldest first; paused topics (as topicKey); saved groups. Sent to every tab after a change. */
-  | { t: "cards.list"; cards: CardInfo[]; paused: string[]; groups: CardGroup[] }
+  /** Every card, oldest first; paused topics (as topicKey); when topics were mastered (topicKey to ms); saved
+   *  groups. Sent to every tab after a change. */
+  | { t: "cards.list"; cards: CardInfo[]; paused: string[]; mastered: Record<string, number>; groups: CardGroup[] }
   /** The folder the student picked or typed, or why not: cancelled, no picker on this system
    *  (type a path instead), or a problem with the folder. */
   | { t: "folder.result"; requestId: string; folder?: SharedFolder; cancelled?: boolean; noPicker?: boolean; error?: string }

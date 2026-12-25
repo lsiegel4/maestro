@@ -17,7 +17,13 @@ export function relativeTime(ts: number, now: number = Date.now()): string {
   }
   if (ts >= startOfToday - DAY) return "Yesterday";
   if (ts >= startOfToday - 6 * DAY) return then.toLocaleDateString("en-US", { weekday: "long" });
-  const sameYear = then.getFullYear() === today.getFullYear();
+  return shortDate(ts, now);
+}
+
+/** "Mar 3", with the year when it isn't this one. */
+export function shortDate(ts: number, now: number = Date.now()): string {
+  const then = new Date(ts);
+  const sameYear = then.getFullYear() === new Date(now).getFullYear();
   return then.toLocaleDateString("en-US", sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 }
 

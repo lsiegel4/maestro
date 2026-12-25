@@ -5,7 +5,7 @@ import { EFFORT_OPTIONS, MAX_FOLDERS, MAX_PDF_PAGES, MAX_PHOTOS, MAX_VOICE_CHUNK
 
 const MODELS = new Set<string>(MODEL_OPTIONS.map((m) => m.id));
 const EFFORTS = new Set<string>(EFFORT_OPTIONS.map((e) => e.id));
-const KINDS = new Set<string>(["quiz-result", "exercise-result", "worked-result", "teachback-result", "choice", "sketch"] satisfies MessageKind[]);
+const KINDS = new Set<string>(["quiz-result", "exercise-result", "worked-result", "teachback-result", "mastery-result", "choice", "sketch"] satisfies MessageKind[]);
 const MAX_TEXT = 50_000;
 const MAX_NOTES = 8;
 const MAX_NOTE = 1000;

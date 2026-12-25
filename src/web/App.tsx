@@ -44,6 +44,7 @@ function Shell() {
   const [narrowRail, setNarrowRail] = useState(false);
   const inSession = useStore((s) => !!s.currentId || !!s.creating);
   const cardsOpen = useStore((s) => s.cardsOpen);
+  const checking = useStore((s) => s.checking);
   const hasBoard = useStore(selectHasBoard);
   const boardShown = inSession && hasBoard;
 
@@ -98,18 +99,20 @@ function Shell() {
       {railOpen && narrow && <div className="scrim" onClick={closeNarrowRail} aria-hidden="true" />}
       <div className="main">
         <Header railOpen={railOpen} onToggleRail={toggleRail} />
-        <div className="stage" data-board={(inSession && hasBoard) || undefined}>
+        <div className="stage" data-board={(inSession && hasBoard && !checking) || undefined}>
           {inSession ? (
             <section className="conversation" aria-label="Lesson">
               <Transcript />
-              <Composer />
+              <div className="composer-slot" hidden={checking}>
+                <Composer />
+              </div>
             </section>
           ) : cardsOpen ? (
             <CardsScreen />
           ) : (
             <StartScreen />
           )}
-          {inSession && hasBoard && (
+          {inSession && hasBoard && !checking && (
             <Suspense fallback={null}>
               <BoardPanel narrow={narrow} />
             </Suspense>

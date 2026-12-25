@@ -9,16 +9,18 @@ export interface Topic {
   name: string;
   cards: CardInfo[];
   paused: boolean;
+  /** When the student passed its mastery check. */
+  masteredAt?: number;
 }
 
 /** Cards grouped by topic (case and spacing ignored): newest topics first, paused ones last. */
-export function groupTopics(cards: CardInfo[], paused: string[]): Topic[] {
+export function groupTopics(cards: CardInfo[], paused: string[], mastered: Record<string, number> = {}): Topic[] {
   const pausedKeys = new Set(paused);
   const byKey = new Map<string, Topic & { latest: number }>();
   cards.forEach((c, i) => {
     const key = topicKey(c.topic);
     let t = byKey.get(key);
-    if (!t) byKey.set(key, (t = { key, name: c.topic.trim(), cards: [], paused: pausedKeys.has(key), latest: 0 }));
+    if (!t) byKey.set(key, (t = { key, name: c.topic.trim(), cards: [], paused: pausedKeys.has(key), masteredAt: mastered[key], latest: 0 }));
     t.cards.push(c);
     t.latest = i;
   });
