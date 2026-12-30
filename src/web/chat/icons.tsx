@@ -74,6 +74,13 @@ export const CardsIcon = () => (
   </Icon>
 );
 
+export const WaitIcon = () => (
+  <Icon size={18}>
+    <circle cx="10" cy="10" r="7" />
+    <path d="M10 6v4l2.5 2" />
+  </Icon>
+);
+
 export const ChevronIcon = () => (
   <Icon size={16}>
     <path d="M6 8l4 4 4-4" />

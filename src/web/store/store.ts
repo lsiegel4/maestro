@@ -16,7 +16,8 @@ import {
   type SessionSummary,
 } from "../../shared/protocol";
 import { normalizePrefs, type LearningPref } from "../../shared/prefs";
-import type { CardGroup, CardInfo, ReviewCard, ReviewOutcome, Situation } from "../../shared/review";
+import type { CardGroup, CardInfo, ReviewCard, ReviewOutcome, Situation, TalkTurn } from "../../shared/review";
+import type { WaitState } from "../../shared/waiting";
 import type { ConnState } from "../lib/socket";
 import { load } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
@@ -48,7 +49,9 @@ export interface Ask {
   result?: { outcome: ReviewOutcome; say: string; due?: number; then?: { answer: string; got: boolean } };
   /** This is their first question about the idea, asked again. */
   lookBack?: { day: number; at: number };
-  /** The tutor is writing the situation or judging an answer. */
+  /** Talking a missed idea through; got: they worked it out. */
+  talk?: { turns: TalkTurn[]; got: boolean };
+  /** The tutor is writing the situation, judging an answer or replying in the talk. */
   waiting: boolean;
   failed?: string;
 }
@@ -94,6 +97,10 @@ export interface State {
   deck: { cards: CardInfo[]; paused: string[]; mastered: Record<string, number>; groups: CardGroup[] } | null;
   /** A practice round in progress (round tells rounds apart): practice never moves the review schedule. */
   practice: { cards: ReviewCard[]; rest: ReviewCard[]; round: number } | null;
+  /** The "While you wait" screen shows in place of the start screen. */
+  waitOpen: boolean;
+  /** Questions while Claude Code works (null until the server reports them). */
+  wait: WaitState | null;
   /** Predictions the student locked in before seeing a board, by board key. */
   predictions: Record<string, string>;
   /** Interface notes for the tutor (a prediction, board settings), sent with the next message. */
@@ -139,6 +146,8 @@ export function initialState(): State {
     cardsOpen: false,
     deck: null,
     practice: null,
+    waitOpen: false,
+    wait: null,
     predictions: {},
     notes: {},
     lastDone: null,
@@ -211,12 +220,14 @@ export function applyDeltas(s: State, deltas: Delta[]): Partial<State> | null {
   return { messages, messageIds };
 }
 
-function nextAsk(a: Ask, msg: Extract<ServerMsg, { t: "review.situation" | "review.nudge" | "review.result" | "review.failed" }>): Ask {
+function nextAsk(a: Ask, msg: Extract<ServerMsg, { t: "review.situation" | "review.nudge" | "review.result" | "review.reply" | "review.failed" }>): Ask {
   switch (msg.t) {
     case "review.situation":
       return { situation: msg.situation, lookBack: msg.lookBack, tries: [], waiting: false };
     case "review.failed":
       return { ...a, sent: undefined, waiting: false, failed: msg.message };
+    case "review.reply":
+      return { ...a, talk: { turns: [...(a.talk?.turns ?? []), { said: a.sent, reply: msg.say }], got: msg.got }, sent: undefined, waiting: false };
     case "review.nudge":
       return { situation: a.situation, lookBack: a.lookBack, tries: [...a.tries, a.sent ?? ""], nudge: msg.say, waiting: false };
     case "review.result":
@@ -313,11 +324,15 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
     case "review.situation":
     case "review.nudge":
     case "review.result":
+    case "review.reply":
     case "review.failed": {
       const a = s.asks[msg.cardId];
       if (!a) return null; // another tab's review
       return { asks: { ...s.asks, [msg.cardId]: nextAsk(a, msg) } };
     }
+
+    case "wait.state":
+      return { wait: msg.wait };
 
     case "cards.list":
       return { deck: { cards: msg.cards, paused: msg.paused, mastered: msg.mastered, groups: msg.groups } };

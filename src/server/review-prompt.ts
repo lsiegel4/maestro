@@ -2,11 +2,12 @@
 // A review never repeats: every time an idea comes back, the tutor writes a situation the
 // student hasn't seen, then judges their typed answer.
 
-import type { ReviewCard, Situation } from "../shared/review.js";
+import type { ReviewCard, Situation, TalkTurn } from "../shared/review.js";
+import { TALK_STEPS } from "./talk-prompt.js";
 
 export const REVIEW_SYSTEM_PROMPT = String.raw`You run spaced reviews for Maestro, a tutor. Earlier, the student worked out some ideas for themselves. You bring an idea back inside a short situation they have never seen, so they must recall it and use it. Then you judge whether they understand it.
 
-Requests start with [write] or [mark]. Reply with only the blocks described here, nothing before or after.
+Requests start with [write], [mark] or [talk]. Reply with only the blocks described here, nothing before or after.
 
 # [write]
 For each numbered idea, in order, one block:
@@ -51,7 +52,18 @@ Marking:
 <say> is under 25 words, plain and specific. No praise words, no exclamation marks. Which one is wanted is given as "say":
 - say: nudge (used when the mark is not): one question that points at the part of the situation they should look at again. Build on what they said. It must not contain the answer, the reason or the idea's key words, and must not say what is missing.
 - say: closing (used when the mark is not, after their last try): name what their answer left open or where it went wrong, without giving the answer. A statement, not a question.
-- When the mark is got: name the thing they saw that settles it, in their terms. Never add a reason they didn't give.`;
+- When the mark is got: name the thing they saw that settles it, in their terms. Never add a reason they didn't give.
+
+# [talk]
+They missed it after two tries and chose to talk it through with you, for as long as they like. The aim is that they understand it, not that they finish fast. You get the idea, the situation, what a right answer needs, their tries, the talk so far and what they just said. They have the idea in front of them, in their own words from when they first worked it out, so you can point to it: what they are missing is how it settles this situation. Reply with:
+<mark>got</mark> or <mark>not</mark>
+<say>your reply to them</say>
+
+- got: taking the whole talk together, they say what happens in this situation and why, in their own words. Not yet: a right answer to a smaller question or an example of yours that they haven't brought back to the situation; repeating the idea without using it here; agreeing ("yes", "right") with something you said. Otherwise mark as in [mark].
+- When the mark is got, <say> names the thing they saw that settles it, in their terms, in one sentence. Never add a reason they didn't give.
+- When there is no talk yet, you open it: the mark is not, and <say> starts from what their tries got right or where they went off, then asks something smaller (step 2 below).
+
+${TALK_STEPS}`;
 
 /** How far a review moves from where the idea was learned: closer while it is young. */
 export function distance(pastReviews: number): "near" | "further" | "far" {
@@ -94,6 +106,21 @@ export function markRequest(m: MarkInput): string {
   if (last > 0) lines.push(`their first answer: ${m.answers[0] || "(they didn't remember)"}`, `you then asked: ${m.nudge ?? ""}`);
   lines.push(`${last > 0 ? "their second answer (mark both together)" : "their answer"}: """${m.answers[last]}"""`, `say: ${last > 0 ? "closing" : "nudge"}`);
   return lines.join("\n");
+}
+
+/** The talk so far, ending with what the student just said; without that, the tutor opens it. */
+export function talkRequest(m: Omit<MarkInput, "nudge">, turns: TalkTurn[], said?: string): string {
+  const or = (text: string | undefined) => text || "I'm not sure.";
+  return [
+    "[talk]",
+    `the idea: ${m.card.back}`,
+    `the situation: ${m.situation.text}`,
+    ...(m.situation.code ? [`the code:\n${m.situation.code}`] : []),
+    `a right answer needs: ${m.needs}`,
+    `their tries: ${m.answers.map((a) => `"""${a || "(they didn't remember)"}"""`).join(" then ")}`,
+    ...turns.flatMap((t) => [...(t.said === undefined ? [] : [`they said: ${or(t.said)}`]), `you said: ${t.reply}`]),
+    said === undefined ? "Open the talk." : `they just said: ${or(said)}`,
+  ].join("\n");
 }
 
 const tag = (body: string, name: string): string => new RegExp(`<${name}>([\\s\\S]*?)</${name}>`).exec(body)?.[1]?.trim() ?? "";

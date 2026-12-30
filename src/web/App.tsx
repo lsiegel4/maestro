@@ -7,6 +7,7 @@ import { MID_QUERY, NARROW_QUERY, useMediaQuery } from "./chat/hooks";
 import { Connecting, Onboarding } from "./chat/Onboarding";
 import { CardsScreen } from "./chat/CardsScreen";
 import { StartScreen } from "./chat/StartScreen";
+import { WaitScreen } from "./chat/WaitScreen";
 import { describeReply, Transcript } from "./chat/Transcript";
 import { loadMath } from "./lib/math";
 import { load, save } from "./lib/storage";
@@ -44,6 +45,7 @@ function Shell() {
   const [narrowRail, setNarrowRail] = useState(false);
   const inSession = useStore((s) => !!s.currentId || !!s.creating);
   const cardsOpen = useStore((s) => s.cardsOpen);
+  const waitOpen = useStore((s) => s.waitOpen);
   const checking = useStore((s) => s.checking);
   const hasBoard = useStore(selectHasBoard);
   const boardShown = inSession && hasBoard;
@@ -109,6 +111,8 @@ function Shell() {
             </section>
           ) : cardsOpen ? (
             <CardsScreen />
+          ) : waitOpen ? (
+            <WaitScreen />
           ) : (
             <StartScreen />
           )}

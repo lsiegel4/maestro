@@ -1727,11 +1727,112 @@
 .review-idea strong {
   color: var(--ink);
 }
+.review-talk {
+  margin-top: var(--s-4);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--rule);
+}
 .review-actions {
+  scroll-margin-bottom: var(--s-4);
   display: flex;
   flex-wrap: wrap;
   gap: var(--s-2);
   margin-top: var(--s-5);
+}
+
+/* ---------------------------------------------------------------- while you wait */
+
+.rail-dot {
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 50%;
+  background: var(--right);
+}
+.wait-title {
+  margin: 0;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  line-height: 1.3;
+}
+.wait-lead {
+  margin: var(--s-2) 0 0;
+  color: var(--ink-2);
+}
+.wait-facts {
+  margin: var(--s-5) 0 0;
+  padding: 0;
+  list-style: none;
+}
+.wait-facts li {
+  padding: var(--s-3) 0;
+  border-top: 1px solid var(--rule);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.wait-facts strong {
+  display: block;
+  color: var(--ink);
+  font-size: 1rem;
+}
+.wait-empty {
+  text-align: center;
+  animation: fade-in var(--t-med) var(--ease);
+}
+.wait-tag {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-1);
+  margin: 0 0 var(--s-3);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.wait-tag .review-pill[data-done] {
+  background: var(--right-bg);
+}
+/* The margin keeps it off the edge when scrolled into view. */
+.wait-skip {
+  margin-top: var(--s-3);
+  scroll-margin-bottom: var(--s-4);
+}
+.wait-after {
+  margin-top: var(--s-4);
+  padding: var(--s-3) var(--s-4);
+  border-radius: var(--r-md);
+  background: var(--paper-2);
+  animation: fade-in var(--t-med) var(--ease);
+}
+.wait-after p {
+  margin: var(--s-1) 0 0;
+}
+.wait-projects {
+  margin-top: var(--s-6);
+  padding-top: var(--s-3);
+  border-top: 1px solid var(--rule);
+  font-size: var(--text-sm);
+  color: var(--ink-2);
+}
+.wait-projects summary {
+  width: fit-content;
+  padding: 4px 0;
+  cursor: pointer;
+}
+.wait-projects .text-button {
+  margin-top: var(--s-2);
+}
+.wait-project {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 6px 0;
+  color: var(--ink);
+  cursor: pointer;
+}
+.wait-project input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--ink);
 }
 
 /* ---------------------------------------------------------------- cards screen */

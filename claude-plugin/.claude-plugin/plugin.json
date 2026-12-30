@@ -1,0 +1,5 @@
+{
+  "name": "maestro",
+  "version": "0.1.0",
+  "description": "Tells Maestro on this computer when you send Claude Code a prompt and when Claude is done, so Maestro can ask you a question while you wait."
+}

@@ -1,13 +1,14 @@
 // A review sitting: each idea comes back inside a situation the student hasn't seen. They type
-// (or say) what they think, the tutor judges it, and there is one nudge if it isn't there yet.
+// (or say) what they think, the tutor judges it, and there is one nudge if it isn't there yet. After a
+// miss they can talk it through for as long as they like; the schedule doesn't change.
 // Practice (from the Cards screen) works the same but never moves the review schedule.
 // Keys: Enter sends or goes on, Shift+Enter starts a new line, Esc leaves (when nothing is typed).
 
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
-import { LOOK_BACK_DAYS, MAX_ANSWER, REVIEW_BATCH, type ReviewCard, type ReviewOutcome, type Situation } from "../../shared/review";
+import { LOOK_BACK_DAYS, MAX_ANSWER, REVIEW_BATCH, type ReviewCard, type ReviewOutcome, type Situation, type TalkTurn } from "../../shared/review";
 import { Md, MdInline } from "../blocks/Md";
 import { agoTime, untilTime } from "../lib/time";
-import { answerIdea, endPractice, endReview, prepareIdeas, startPractice, startReview } from "../store/actions";
+import { answerIdea, endPractice, endReview, prepareIdeas, startPractice, startReview, talkIdea } from "../store/actions";
 import { useStore, type Ask } from "../store/store";
 import { useVoiceInput, MicButton } from "./Voice";
 
@@ -96,9 +97,16 @@ function Idea({ card, ask, practice, last, onNext }: { card: ReviewCard; ask: As
         </div>
       ))}
       {result ? (
-        <Result card={card} result={result} practice={practice} last={last} onNext={onNext} />
+        <Result card={card} ask={ask} result={result} practice={practice} last={last} onNext={onNext} />
       ) : (
-        <AnswerBox key={tries.length} card={card} ask={ask} practice={practice} />
+        <AnswerBox
+          key={tries.length}
+          again={tries.length > 0}
+          waiting={ask.waiting}
+          failed={ask.failed}
+          unsure={tries.length ? "I’m stuck" : "I don’t remember"}
+          onSend={(text) => answerIdea(card.id, text, practice)}
+        />
       )}
     </div>
   );
@@ -123,17 +131,32 @@ function Look({ situation }: { situation: Situation }) {
   );
 }
 
-function AnswerBox({ card, ask, practice }: { card: ReviewCard; ask: Ask; practice: boolean }) {
+interface AnswerBoxProps {
+  /** This is their second try. */
+  again: boolean;
+  /** Their answer is being judged. */
+  waiting: boolean;
+  failed?: string;
+  /** The button that sends an empty answer. */
+  unsure: string;
+  onSend(text: string): void;
+  onType?(): void;
+}
+
+export function AnswerBox({ again, waiting, failed, unsure, onSend, onType }: AnswerBoxProps) {
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
-  const voice = useVoiceInput(field, setText);
-  const again = ask.tries.length > 0;
+  const change = (value: string) => {
+    if (!text && value) onType?.();
+    setText(value);
+  };
+  const voice = useVoiceInput(field, change);
   useEffect(() => field.current?.focus(), []);
 
   const send = (value: string) => {
-    if (ask.waiting) return;
+    if (waiting) return;
     voice.cancel();
-    answerIdea(card.id, value.trim(), practice);
+    onSend(value.trim());
   };
   const submit = (e?: FormEvent) => {
     e?.preventDefault();
@@ -150,8 +173,8 @@ function AnswerBox({ card, ask, practice }: { card: ReviewCard; ask: Ask; practi
         aria-label={again ? "Your second try" : "Your answer"}
         placeholder={voice.hint ?? (again ? "Try again" : "Say it in your own words")}
         value={text}
-        readOnly={ask.waiting}
-        onChange={(e) => setText(e.target.value)}
+        readOnly={waiting}
+        onChange={(e) => change(e.target.value)}
         onKeyDown={(e) => {
           if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
             e.preventDefault();
@@ -159,25 +182,33 @@ function AnswerBox({ card, ask, practice }: { card: ReviewCard; ask: Ask; practi
           }
         }}
       />
-      {ask.failed && (
+      {failed && (
         <p className="review-failed" role="alert">
-          {ask.failed}
+          {failed}
         </p>
       )}
       <div className="review-answer-row">
-        <button type="button" className="text-button" disabled={ask.waiting} onClick={() => send("")}>
-          {again ? "I’m stuck" : "I don’t remember"}
+        <button type="button" className="text-button" disabled={waiting} onClick={() => send("")}>
+          {unsure}
         </button>
         <span className="review-answer-send">
           <MicButton voice={voice} />
-          <button type="submit" className="button primary" disabled={ask.waiting || !text.trim()}>
-            {ask.waiting ? "Reading…" : "Send"}
+          <button type="submit" className="button primary" disabled={waiting || !text.trim()}>
+            {waiting ? "Reading…" : "Send"}
           </button>
         </span>
       </div>
     </form>
   );
 }
+
+export const Tick = () => (
+  <span className="review-tick" aria-hidden="true">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 8.5l3.2 3.2L13 4.8" />
+    </svg>
+  </span>
+);
 
 const BACK: Record<ReviewOutcome, (when: string) => string> = {
   got: (when) => `It comes back ${when}, somewhere new.`,
@@ -186,20 +217,12 @@ const BACK: Record<ReviewOutcome, (when: string) => string> = {
   missed: (when) => `It comes back ${when}, somewhere new.`,
 };
 
-function Result({ card, result, practice, last, onNext }: { card: ReviewCard; result: NonNullable<Ask["result"]>; practice: boolean; last: boolean; onNext(): void }) {
-  const next = useRef<HTMLButtonElement>(null);
-  useEffect(() => next.current?.focus(), []);
+function Result({ card, ask, result, practice, last, onNext }: { card: ReviewCard; ask: Ask; result: NonNullable<Ask["result"]>; practice: boolean; last: boolean; onNext(): void }) {
   const missed = result.outcome === "missed";
   return (
     <div className="review-result">
       <div className="review-verdict" role="status">
-        {!missed && (
-          <span className="review-tick" aria-hidden="true">
-            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M3 8.5l3.2 3.2L13 4.8" />
-            </svg>
-          </span>
-        )}
+        {!missed && <Tick />}
         <div>
           {missed && <p className="review-verdict-head">Not there yet.</p>}
           <p className={missed ? "review-line" : "review-verdict-head"}>
@@ -213,13 +236,74 @@ function Result({ card, result, practice, last, onNext }: { card: ReviewCard; re
         </p>
         {!practice && result.due && <p>{BACK[result.outcome](untilTime(result.due))}</p>}
       </div>
-      <div className="review-actions">
-        <button ref={next} type="button" className="button primary" onClick={onNext}>
-          {last ? "Finish" : "Next idea"}
-        </button>
-      </div>
+      <GoOn cardId={card.id} ask={ask} last={last} onNext={onNext} />
     </div>
   );
+}
+
+/** The way on. After a miss, also a way to talk it through first, with the way on always there. */
+function GoOn({ cardId, ask, last, onNext }: { cardId: string; ask: Ask; last: boolean; onNext(): void }) {
+  const { talk, waiting, failed } = ask;
+  const end = useRef<HTMLDivElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  const turns = talk?.turns.length ?? 0;
+  useEffect(() => {
+    if (!turns || talk?.got) next.current?.focus({ preventScroll: true });
+    end.current?.scrollIntoView({ block: "nearest" });
+  }, [turns, talk?.got]);
+  const talking = !!talk && !talk.got;
+  return (
+    <>
+      {talk && (
+        <div className="review-talk">
+          <Turns turns={talk.turns} settled={talk.got} />
+          {talk.got && (
+            <div className="review-verdict" role="status">
+              <Tick />
+              <p className="review-verdict-head">
+                <MdInline text={talk.turns.at(-1)!.reply} />
+              </p>
+            </div>
+          )}
+        </div>
+      )}
+      {talking && <AnswerBox key={turns} again={false} waiting={waiting} failed={failed} unsure="I’m not sure" onSend={(text) => talkIdea(cardId, text)} />}
+      {!talk && failed && (
+        <p className="review-failed" role="alert">
+          {failed}
+        </p>
+      )}
+      <div className="review-actions" ref={end}>
+        <button ref={next} type="button" className={`button${talking ? "" : " primary"}`} onClick={onNext}>
+          {last ? "Finish" : "Next idea"}
+        </button>
+        {ask.result!.outcome === "missed" && !talk && (
+          <button type="button" className="button" disabled={waiting} onClick={() => talkIdea(cardId)}>
+            {waiting ? "One moment…" : "Talk it through"}
+          </button>
+        )}
+      </div>
+    </>
+  );
+}
+
+/** What was said so far. `settled`: the last reply is shown as the verdict instead. */
+export function Turns({ turns, settled }: { turns: TalkTurn[]; settled: boolean }) {
+  return turns.map((t, k) => (
+    <div key={k}>
+      {t.said !== undefined && (
+        <p className="review-said">
+          <span className="mb-sr">You said: </span>
+          {t.said || "I’m not sure"}
+        </p>
+      )}
+      {!(settled && k === turns.length - 1) && (
+        <p className="review-line" role="status">
+          <MdInline text={t.reply} />
+        </p>
+      )}
+    </div>
+  ));
 }
 
 function thenAndNowHead(outcome: ReviewOutcome, gotThen: boolean, ago: string): string {
@@ -233,10 +317,8 @@ function thenAndNowHead(outcome: ReviewOutcome, gotThen: boolean, ago: string): 
 /** The end of a look-back: their first answer beside today's. */
 function ThenAndNow({ card, ask, last, onNext }: { card: ReviewCard; ask: Ask; last: boolean; onNext(): void }) {
   const top = useRef<HTMLDivElement>(null);
-  const next = useRef<HTMLButtonElement>(null);
   // Enter goes on, but the comparison is what they came for: keep its top in view.
   useEffect(() => {
-    next.current?.focus({ preventScroll: true });
     top.current?.scrollIntoView({ block: "start" });
   }, []);
   const { at, day } = ask.lookBack!;
@@ -277,11 +359,7 @@ function ThenAndNow({ card, ask, last, onNext }: { card: ReviewCard; ask: Ask; l
           {following ? `Next look back: day ${following}.` : "That was its last look back."}
         </p>
       </div>
-      <div className="review-actions">
-        <button ref={next} type="button" className="button primary" onClick={onNext}>
-          {last ? "Finish" : "Next idea"}
-        </button>
-      </div>
+      <GoOn cardId={card.id} ask={ask} last={last} onNext={onNext} />
     </div>
   );
 }

@@ -43,6 +43,13 @@ export type ReviewOutcome = "got" | "nudged" | "forgot" | "missed";
 
 export const OUTCOME_RATING: Record<ReviewOutcome, ReviewRating> = { got: 3, nudged: 2, forgot: 1, missed: 1 };
 
+/** One step of talking a missed idea through. `said`: the student's words ("" is "I'm not sure"), or
+ *  nothing when the tutor opens the talk. */
+export interface TalkTurn {
+  said?: string;
+  reply: string;
+}
+
 /** Ideas in one sitting: about four minutes of thinking and typing. */
 export const REVIEW_BATCH = 3;
 

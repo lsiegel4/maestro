@@ -45,6 +45,14 @@ describe("a review", () => {
     expect(s.asks.a).toMatchObject({ tries: ["no", "oh, x"], nudge: "Look here?", result: { outcome: "nudged", say: "You saw it.", due: 5 } });
   });
 
+  it("adds the talk after a miss, starting with the tutor", () => {
+    let s = run(start(), { t: "review.situation", cardId: "a", situation }, { t: "review.result", cardId: "a", outcome: "missed", say: "Open.", due: 5 });
+    s = run(s, { t: "review.reply", cardId: "a", say: "Smaller?", got: false });
+    s.asks.a = { ...s.asks.a!, sent: "", waiting: true };
+    s = run(s, { t: "review.reply", cardId: "a", say: "You saw it.", got: true });
+    expect(s.asks.a).toMatchObject({ result: { outcome: "missed" }, waiting: false, talk: { turns: [{ reply: "Smaller?" }, { said: "", reply: "You saw it." }], got: true } });
+  });
+
   it("keeps a look-back marked through to the first answer", () => {
     const lookBack = { day: 7, at: 1 };
     let s = run(start(), { t: "review.situation", cardId: "a", situation, lookBack });

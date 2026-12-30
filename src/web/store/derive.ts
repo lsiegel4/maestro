@@ -9,6 +9,7 @@ import { selectVerdicts, type Verdict } from "../../shared/mastery";
 import { mergeSkillBlocks, type SkillMap } from "../../shared/skills";
 import type { Settings } from "../lib/suggest";
 import type { State } from "./store";
+import type { WaitState } from "../../shared/waiting";
 
 type Msgs = Pick<State, "messageIds" | "messages">;
 
@@ -257,3 +258,6 @@ export function selectPredictGate(s: State, entry: BoardEntry): boolean {
   if (!entry.predict || s.predictions[entry.key] !== undefined) return false;
   return s.messageIds[s.messageIds.length - 1] === entry.messageId;
 }
+
+/** "While you wait" has something for the student: a question to answer, or a new project to say yes to. */
+export const waitNeedsYou = (w: WaitState | null): boolean => !!w && ((!!w.question && !w.question.result) || !!w.ask);
