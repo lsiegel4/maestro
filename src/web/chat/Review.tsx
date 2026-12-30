@@ -4,9 +4,9 @@
 // Keys: Enter sends or goes on, Shift+Enter starts a new line, Esc leaves (when nothing is typed).
 
 import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
-import { MAX_ANSWER, REVIEW_BATCH, type ReviewCard, type ReviewOutcome, type Situation } from "../../shared/review";
+import { LOOK_BACK_DAYS, MAX_ANSWER, REVIEW_BATCH, type ReviewCard, type ReviewOutcome, type Situation } from "../../shared/review";
 import { Md, MdInline } from "../blocks/Md";
-import { untilTime } from "../lib/time";
+import { agoTime, untilTime } from "../lib/time";
 import { answerIdea, endPractice, endReview, prepareIdeas, startPractice, startReview } from "../store/actions";
 import { useStore, type Ask } from "../store/store";
 import { useVoiceInput, MicButton } from "./Voice";
@@ -64,7 +64,7 @@ function Idea({ card, ask, practice, last, onNext }: { card: ReviewCard; ask: As
       <div className="review-card" role="alert">
         <p className="review-line">{ask.failed}</p>
         <div className="review-actions">
-          <button type="button" className="button primary" autoFocus onClick={() => prepareIdeas([card.id])}>
+          <button type="button" className="button primary" autoFocus onClick={() => prepareIdeas([card.id], practice)}>
             Try again
           </button>
         </div>
@@ -75,9 +75,11 @@ function Idea({ card, ask, practice, last, onNext }: { card: ReviewCard; ask: As
       </p>
     );
   }
-  const { situation, tries, nudge, result } = ask;
+  const { situation, tries, nudge, result, lookBack } = ask;
+  if (lookBack && result?.then) return <ThenAndNow card={card} ask={ask} last={last} onNext={onNext} />;
   return (
     <div className="review-card">
+      {lookBack && !tries.length && <p className="review-kicker">You first answered this {agoTime(lookBack.at)}. Same question, on purpose.</p>}
       <Look situation={situation} />
       <Md text={situation.text} className={tries.length ? "review-situation small" : "review-situation"} />
       {tries.map((t, k) => (
@@ -210,6 +212,70 @@ function Result({ card, result, practice, last, onNext }: { card: ReviewCard; re
           The idea, as you worked it out: <strong><MdInline text={card.back} /></strong>
         </p>
         {!practice && result.due && <p>{BACK[result.outcome](untilTime(result.due))}</p>}
+      </div>
+      <div className="review-actions">
+        <button ref={next} type="button" className="button primary" onClick={onNext}>
+          {last ? "Finish" : "Next idea"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function thenAndNowHead(outcome: ReviewOutcome, gotThen: boolean, ago: string): string {
+  if (outcome === "missed") return gotThen ? "This one slipped." : "Not there yet.";
+  if (outcome === "forgot" && gotThen) return "It had faded, and you brought it back.";
+  if (outcome !== "got") return "You got there with a nudge.";
+  const when = ago[0]!.toUpperCase() + ago.slice(1);
+  return gotThen ? `First answered ${ago}. Still yours.` : `${when}, you didn’t have this. Now you do.`;
+}
+
+/** The end of a look-back: their first answer beside today's. */
+function ThenAndNow({ card, ask, last, onNext }: { card: ReviewCard; ask: Ask; last: boolean; onNext(): void }) {
+  const top = useRef<HTMLDivElement>(null);
+  const next = useRef<HTMLButtonElement>(null);
+  // Enter goes on, but the comparison is what they came for: keep its top in view.
+  useEffect(() => {
+    next.current?.focus({ preventScroll: true });
+    top.current?.scrollIntoView({ block: "start" });
+  }, []);
+  const { at, day } = ask.lookBack!;
+  const { outcome, say, due, then } = ask.result!;
+  const ago = agoTime(at);
+  const following = LOOK_BACK_DAYS.find((d) => d > day);
+  return (
+    <div className="review-card" ref={top}>
+      <ol className="look-days" aria-label="Look-backs">
+        {[1, ...LOOK_BACK_DAYS].map((d) => (
+          <li key={d} data-past={d <= day || undefined} aria-current={d === day ? "step" : undefined}>
+            Day {d}
+          </li>
+        ))}
+      </ol>
+      <h2 className="look-head">{thenAndNowHead(outcome, then!.got, ago)}</h2>
+      <Look situation={ask.situation!} />
+      <Md text={ask.situation!.text} className="review-situation small" />
+      <div className="look-pair">
+        <div>
+          <span>You, {ago}</span>
+          <p>{then!.answer || "I don’t remember"}</p>
+        </div>
+        <div className="now">
+          <span>You, today</span>
+          <p>{ask.tries.at(-1) || "I don’t remember"}</p>
+        </div>
+      </div>
+      <p className="review-line" role="status">
+        <MdInline text={say} />
+      </p>
+      <div className="review-idea">
+        <p>
+          The idea, as you worked it out: <strong><MdInline text={card.back} /></strong>
+        </p>
+        <p>
+          {due && `It comes back ${untilTime(due)}, somewhere new. `}
+          {following ? `Next look back: day ${following}.` : "That was its last look back."}
+        </p>
       </div>
       <div className="review-actions">
         <button ref={next} type="button" className="button primary" onClick={onNext}>

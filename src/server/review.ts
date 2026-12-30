@@ -19,6 +19,13 @@ export function firstDue(now: number): number {
   return start.getTime();
 }
 
+/** The study day a moment belongs to, as a day number. */
+export function studyDay(t: number): number {
+  const d = new Date(t);
+  d.setHours(d.getHours() - DAY_START_HOUR);
+  return Math.round(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / 86_400_000);
+}
+
 export function newCardState(now: number): { state: string; due: number } {
   const due = firstDue(now);
   const card = { ...createEmptyCard(now), due: new Date(due) };

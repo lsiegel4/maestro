@@ -45,7 +45,9 @@ export interface Ask {
   /** The answer being judged now. */
   sent?: string;
   nudge?: string;
-  result?: { outcome: ReviewOutcome; say: string; due?: number };
+  result?: { outcome: ReviewOutcome; say: string; due?: number; then?: { answer: string; got: boolean } };
+  /** This is their first question about the idea, asked again. */
+  lookBack?: { day: number; at: number };
   /** The tutor is writing the situation or judging an answer. */
   waiting: boolean;
   failed?: string;
@@ -81,7 +83,7 @@ export interface State {
   /** Tools and techniques the student asked to see more of. */
   more: LearningPref[];
   /** Spaced review queue counts (null until the server reports them). */
-  review: { due: number; total: number; nextDue: number | null } | null;
+  review: { due: number; total: number; nextDue: number | null; lookBack: boolean } | null;
   /** The cards of a review sitting in progress (null when not reviewing). */
   reviewCards: ReviewCard[] | null;
   /** The ideas of the review or practice on screen, by card id. */
@@ -212,13 +214,20 @@ export function applyDeltas(s: State, deltas: Delta[]): Partial<State> | null {
 function nextAsk(a: Ask, msg: Extract<ServerMsg, { t: "review.situation" | "review.nudge" | "review.result" | "review.failed" }>): Ask {
   switch (msg.t) {
     case "review.situation":
-      return { situation: msg.situation, tries: [], waiting: false };
+      return { situation: msg.situation, lookBack: msg.lookBack, tries: [], waiting: false };
     case "review.failed":
       return { ...a, sent: undefined, waiting: false, failed: msg.message };
     case "review.nudge":
-      return { situation: a.situation, tries: [...a.tries, a.sent ?? ""], nudge: msg.say, waiting: false };
+      return { situation: a.situation, lookBack: a.lookBack, tries: [...a.tries, a.sent ?? ""], nudge: msg.say, waiting: false };
     case "review.result":
-      return { situation: a.situation, tries: [...a.tries, a.sent ?? ""], nudge: a.nudge, result: { outcome: msg.outcome, say: msg.say, due: msg.due }, waiting: false };
+      return {
+        situation: a.situation,
+        lookBack: a.lookBack,
+        tries: [...a.tries, a.sent ?? ""],
+        nudge: a.nudge,
+        result: { outcome: msg.outcome, say: msg.say, due: msg.due, then: msg.then },
+        waiting: false,
+      };
   }
 }
 
@@ -296,7 +305,7 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
     }
 
     case "review.status":
-      return { review: { due: msg.due, total: msg.total, nextDue: msg.nextDue } };
+      return { review: { due: msg.due, total: msg.total, nextDue: msg.nextDue, lookBack: msg.lookBack } };
 
     case "review.cards":
       return { reviewCards: msg.cards, asks: {} };

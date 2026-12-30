@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import type { ServerMsg } from "../shared/protocol.js";
 import { OUTCOME_RATING, type ReviewCard, type ReviewOutcome, type ReviewRating, type Situation } from "../shared/review.js";
 import type { Store } from "./db.js";
+import type { LookBack } from "./look-back.js";
 import type { ClaudeProcess, ExitInfo } from "./providers/claude-process.js";
 import { describeFailure, type FailureInfo, type StreamEvent } from "./providers/claude-stream.js";
 import { gradeCard } from "./review.js";
@@ -29,6 +30,8 @@ interface Live {
   /** The tries so far; "" is "I don't remember". */
   answers: string[];
   nudge?: string;
+  /** Set when this is a look-back at their first review of the idea. */
+  back?: LookBack;
 }
 
 interface Request {
@@ -56,13 +59,21 @@ export class ReviewTutor {
     private log: (line: string) => void,
   ) {}
 
+  /** This sitting's look-back: the idea gets its first question again instead of a new one. */
+  setLookBack(back: LookBack | undefined): void {
+    for (const [id, q] of this.live) if (q.back && !this.busy.has(id)) this.live.delete(id);
+    const card = back && this.store.reviewCard(back.cardId);
+    if (card) this.live.set(card.id, { id: randomUUID(), card, situation: back.situation, needs: back.needs ?? card.back, answers: [], back });
+  }
+
   /** Writes a situation for each card and sends each one as soon as it is ready, first card first. */
-  async prepare(cardIds: string[]): Promise<void> {
+  async prepare(cardIds: string[], practice: boolean): Promise<void> {
     const todo: ReviewCard[] = [];
     for (const id of cardIds) {
       const ready = this.live.get(id);
-      if (ready && !ready.answers.length) {
-        this.send({ t: "review.situation", cardId: id, situation: ready.situation });
+      if (ready && !ready.answers.length && !(practice && ready.back)) {
+        const lookBack = ready.back && { day: ready.back.day, at: ready.back.at };
+        this.send({ t: "review.situation", cardId: id, situation: ready.situation, lookBack });
         continue;
       }
       const card = this.store.reviewCard(id);
@@ -101,7 +112,7 @@ export class ReviewTutor {
     if (this.busy.has(cardId)) return;
     const q = this.live.get(cardId);
     // The server restarted since the question was written: ask a new one.
-    if (!q) return this.prepare([cardId]);
+    if (!q) return this.prepare([cardId], practice);
     const said = text.trim();
     const answers = [...q.answers, said];
     const last = answers.length > 1;
@@ -137,7 +148,8 @@ export class ReviewTutor {
     this.save(q, practice, outcome);
     this.live.delete(cardId);
     const due = practice ? undefined : this.schedule(cardId, OUTCOME_RATING[outcome]);
-    this.send({ t: "review.result", cardId, outcome, say: mark.say, due });
+    const then = q.back && { answer: q.back.answer, got: q.back.outcome === "got" };
+    this.send({ t: "review.result", cardId, outcome, say: mark.say, due, then });
   }
 
   private schedule(cardId: string, rating: ReviewRating): number | undefined {
@@ -149,7 +161,7 @@ export class ReviewTutor {
   }
 
   private save(q: Live, practice: boolean, outcome?: ReviewOutcome): void {
-    this.store.saveReview({ id: q.id, cardId: q.card.id, at: Date.now(), situation: q.situation, answers: q.answers, nudge: q.nudge, outcome, practice });
+    this.store.saveReview({ id: q.id, cardId: q.card.id, at: Date.now(), situation: q.situation, answers: q.answers, nudge: q.nudge, outcome, practice, needs: q.needs, lookBack: q.back?.day });
   }
 
   /** The card's wording changed: a question already written for it is out of date. */

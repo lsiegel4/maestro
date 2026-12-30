@@ -148,8 +148,8 @@ export type ClientMsg =
   /** Ask for the ideas due now, one sitting's worth (answered with review.cards). */
   | { t: "review.start" }
   /** Have the tutor write a new situation for each of these ideas (each answered with
-   *  review.situation or review.failed). */
-  | { t: "review.prepare"; cardIds: string[] }
+   *  review.situation or review.failed). A look-back gets its old question, except in practice. */
+  | { t: "review.prepare"; cardIds: string[]; practice: boolean }
   /** The student's answer to an idea's situation; empty text is "I don't remember". Answered with
    *  review.nudge (one more try), review.result or review.failed. practice: the schedule stays put. */
   | { t: "review.answer"; cardId: string; text: string; practice: boolean }
@@ -183,12 +183,15 @@ export type ServerMsg =
   | { t: "message.removed"; sessionId: string; messageId: string }
   | { t: "tutor.delta"; sessionId: string; messageId: string; text: string }
   | { t: "tutor.done"; sessionId: string; messageId: string; status: MessageStatus; error?: string; timing?: TurnTiming }
-  | { t: "review.status"; due: number; total: number; nextDue: number | null }
+  /** lookBack: one of the ideas due is a look-back (the student's first question about it, again). */
+  | { t: "review.status"; due: number; total: number; nextDue: number | null; lookBack: boolean }
   | { t: "review.cards"; cards: ReviewCard[] }
-  | { t: "review.situation"; cardId: string; situation: Situation }
+  /** lookBack: this is the question they first answered at `at`, for the look-back on `day` (7, 30 or 90). */
+  | { t: "review.situation"; cardId: string; situation: Situation; lookBack?: { day: number; at: number } }
   | { t: "review.nudge"; cardId: string; say: string }
-  /** due: when the idea comes back (not set in practice). */
-  | { t: "review.result"; cardId: string; outcome: ReviewOutcome; say: string; due?: number }
+  /** due: when the idea comes back (not set in practice). then: after a look-back, their first answer
+   *  ("" is "I don't remember") and whether it was right. */
+  | { t: "review.result"; cardId: string; outcome: ReviewOutcome; say: string; due?: number; then?: { answer: string; got: boolean } }
   /** The tutor couldn't write this idea's situation or judge its answer. */
   | { t: "review.failed"; cardId: string; message: string }
   /** Every card, oldest first; paused topics (as topicKey); when topics were mastered (topicKey to ms); saved

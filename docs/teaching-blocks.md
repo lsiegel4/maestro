@@ -253,7 +253,7 @@ Square roots of both sides = miss (Sam's work has a gap you didn't spot)
 
 - The app decides whether the topic is mastered (`selectVerdicts`): the verdict must follow
   submitted answers, pass everything and cover every skill asked about, or on a recheck everything
-  missed last time. The topic is then marked mastered and its cards leave the warm-up.
+  missed last time. The topic is then marked mastered. Its cards stay in review, so the ideas don't fade.
 
 ## `<choices>`
 
@@ -335,6 +335,11 @@ and there is one nudge if it isn't right yet. The app sets the schedule: right f
 time counts as Good, after a nudge as Hard, and a miss or "I don't remember" as Again.
 Situations and the student's own words are kept in the `reviews` table. Practice on
 the Cards screen works the same way without moving the schedule.
+
+Look-backs (src/server/look-back.ts) are the one time a question repeats: 7, 30 and 90
+days after an idea's first review, the student gets that first question again and then
+sees both answers side by side. At most one a day, in the last spot of a sitting, starting
+with ideas that weren't right the first time. It moves the schedule like any review.
 
 ```
 <remember topic="Buoyancy">

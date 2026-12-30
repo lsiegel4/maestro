@@ -6,9 +6,9 @@ A tutor that teaches instead of telling. Maestro runs on your computer and uses 
 
 - **Socratic lessons** in math and science, programming, and humanities and languages. Start from a topic, or from a problem you're stuck on.
 - **Teaching tools instead of walls of text:** a chalkboard with drawings, step-by-step animations, your photos and pictures from Wikipedia, quizzes (typed math is graded by value, so 1/2 and 0.5 both count), JavaScript and Python exercises that run in the browser, worked examples with steps left for you, "predict first" questions, and explaining an idea back to a confused classmate.
-- **Spaced review:** ideas come back just before you'd forget them, each time in a situation you haven't seen. You answer in your own words and the tutor tells you whether you've got it.
+- **Spaced review:** ideas come back just before you'd forget them, each time in a situation you haven't seen. You answer in your own words and the tutor tells you whether you've got it. After 7, 30 and 90 days you see your first answer next to today's.
 - **Memory:** the tutor sees a short summary of your past lessons and mistakes, and a skill map tracks your progress.
-- **Mastery check:** a short final check on a topic, with no hints. Pass it and the topic is done; miss something and you go back to just that part.
+- **Mastery check:** a short final check on a topic, with no hints. Pass it and the topic is mastered, with its ideas still coming back in reviews; miss something and you go back to just that part.
 - **Your own material:** attach photos and PDFs, or give the tutor read-only access to a code folder so it can teach from your own projects.
 - **Voice typing:** speak instead of typing. Your speech is turned into text on your computer (English only for now).
 - **Your choice of speed:** Haiku, Sonnet or Opus, and how long the tutor thinks before it answers.

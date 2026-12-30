@@ -45,6 +45,14 @@ describe("a review", () => {
     expect(s.asks.a).toMatchObject({ tries: ["no", "oh, x"], nudge: "Look here?", result: { outcome: "nudged", say: "You saw it.", due: 5 } });
   });
 
+  it("keeps a look-back marked through to the first answer", () => {
+    const lookBack = { day: 7, at: 1 };
+    let s = run(start(), { t: "review.situation", cardId: "a", situation, lookBack });
+    s.asks.a = { ...s.asks.a!, sent: "no", waiting: true };
+    s = run(s, { t: "review.nudge", cardId: "a", say: "Look here?" }, { t: "review.result", cardId: "a", outcome: "nudged", say: "Yes.", then: { answer: "hm", got: false } });
+    expect(s.asks.a).toMatchObject({ lookBack, result: { then: { answer: "hm", got: false } } });
+  });
+
   it("keeps the question after a failure and ignores another tab's review", () => {
     let s = run(start(), { t: "review.situation", cardId: "a", situation });
     s.asks.a = { ...s.asks.a!, sent: "no", waiting: true };

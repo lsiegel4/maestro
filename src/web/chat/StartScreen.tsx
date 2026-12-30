@@ -131,6 +131,7 @@ function StartForm() {
 /** Ideas that are due, offered as a short warm-up before a new lesson. */
 function ReviewCue({ disabled }: { disabled: boolean }) {
   const due = useStore((s) => s.review?.due ?? 0);
+  const lookBack = useStore((s) => s.review?.lookBack ?? false);
   if (!due) return null;
   const n = Math.min(due, REVIEW_BATCH);
   return (
@@ -140,7 +141,8 @@ function ReviewCue({ disabled }: { disabled: boolean }) {
           {due} {due === 1 ? "idea is" : "ideas are"} ready to come back
         </span>
         <span className="review-cue-meta">
-          {due > n ? `New situations, ${n} at a time, ` : due === 1 ? "A new situation, " : "New situations, "}
+          {due === 1 ? (lookBack ? "A look back at your first answer, " : "A new situation, ") : lookBack ? "New situations and a look back, " : "New situations, "}
+          {due > n && `${n} at a time, `}
           {n === 1 ? "about a minute" : `about ${n + 1} minutes`}
         </span>
       </span>

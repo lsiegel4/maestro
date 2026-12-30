@@ -64,7 +64,7 @@ function receive(msg: ServerMsg): void {
     const last = load<string | null>(LAST_SESSION_KEY, null);
     if (!s.currentId && !s.creating && last && msg.sessions.some((x) => x.id === last)) openSession(last);
   }
-  if (msg.t === "review.cards") prepareIdeas(msg.cards.map((c) => c.id));
+  if (msg.t === "review.cards") prepareIdeas(msg.cards.map((c) => c.id), false);
   if (msg.t === "session.created") rememberSession(useStore.getState().currentId);
   if (msg.t === "tutor.done" && queued) {
     const q = queued;
@@ -370,8 +370,8 @@ export function startReview(): void {
 }
 
 /** Have the tutor write new situations for these ideas. */
-export function prepareIdeas(cardIds: string[]): void {
-  if (!cardIds.length || !send({ t: "review.prepare", cardIds })) return;
+export function prepareIdeas(cardIds: string[], practice: boolean): void {
+  if (!cardIds.length || !send({ t: "review.prepare", cardIds, practice })) return;
   const fresh = Object.fromEntries(cardIds.map((id): [string, Ask] => [id, { tries: [], waiting: true }]));
   useStore.setState((s) => ({ asks: { ...s.asks, ...fresh } }));
 }
@@ -455,7 +455,7 @@ export function startPractice(cards: ReviewCard[]): void {
   if (!order.length) return;
   const cardsNow = order.slice(0, REVIEW_BATCH);
   useStore.setState((s) => ({ practice: { cards: cardsNow, rest: order.slice(REVIEW_BATCH), round: (s.practice?.round ?? 0) + 1 }, asks: {} }));
-  prepareIdeas(cardsNow.map((c) => c.id));
+  prepareIdeas(cardsNow.map((c) => c.id), true);
 }
 
 export function endPractice(): void {

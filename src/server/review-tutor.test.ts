@@ -69,7 +69,7 @@ const dueOf = (id: string) => store.allCards().find((c) => c.id === id)!.due;
 describe("ReviewTutor", () => {
   it("writes a situation per card and brings a solved one back days later", async () => {
     replies = [situation(1, "One?") + situation(2, "Two?"), mark("got", "You saw it.")];
-    await tutor.prepare(["a", "b"]);
+    await tutor.prepare(["a", "b"], false);
     expect(sent).toEqual([
       { t: "review.situation", cardId: "a", situation: { text: "One?" } },
       { t: "review.situation", cardId: "b", situation: { text: "Two?" } },
@@ -83,7 +83,7 @@ describe("ReviewTutor", () => {
 
   it("gives one nudge, then a sooner return; a second miss counts as forgotten", async () => {
     replies = [situation(1, "One?") + situation(2, "Two?"), mark("not", "Look here?"), mark("got"), mark("not"), mark("not", "Still open.")];
-    await tutor.prepare(["a", "b"]);
+    await tutor.prepare(["a", "b"], false);
     await tutor.answer("a", "no", false);
     expect(last()).toEqual({ t: "review.nudge", cardId: "a", say: "Look here?" });
     await tutor.answer("a", "oh, x", false);
@@ -96,7 +96,7 @@ describe("ReviewTutor", () => {
 
   it("answers “I don't remember” with their own words, without asking Claude", async () => {
     replies = [situation(1, "One?"), mark("got")];
-    await tutor.prepare(["a"]);
+    await tutor.prepare(["a"], false);
     await tutor.answer("a", "", false);
     expect(asked).toHaveLength(1);
     expect(last()).toMatchObject({ t: "review.nudge", say: expect.stringContaining("Idea a") });
@@ -108,7 +108,7 @@ describe("ReviewTutor", () => {
   it("keeps the schedule in practice", async () => {
     const before = dueOf("a");
     replies = [situation(1, "One?"), mark("got")];
-    await tutor.prepare(["a"]);
+    await tutor.prepare(["a"], false);
     await tutor.answer("a", "x", true);
     expect(last()).toMatchObject({ outcome: "got", due: undefined });
     expect(dueOf("a")).toBe(before);
@@ -116,9 +116,9 @@ describe("ReviewTutor", () => {
 
   it("says why when Claude fails, and the same answer can be sent again", async () => {
     replies = [new Error("You've hit your limit · resets 3pm"), situation(1, "One?"), "gibberish", mark("got")];
-    await tutor.prepare(["a"]);
+    await tutor.prepare(["a"], false);
     expect(last()).toMatchObject({ t: "review.failed", cardId: "a", message: expect.stringContaining("usage limit") });
-    await tutor.prepare(["a"]);
+    await tutor.prepare(["a"], false);
     await tutor.answer("a", "x", false);
     expect(last()).toMatchObject({ t: "review.failed", cardId: "a" });
     await tutor.answer("a", "x", false);
@@ -127,19 +127,54 @@ describe("ReviewTutor", () => {
 
   it("reports a situation that never came, and keeps an unanswered one for next time", async () => {
     replies = [situation(1, "One?")];
-    await tutor.prepare(["a", "b"]);
+    await tutor.prepare(["a", "b"], false);
     expect(last()).toMatchObject({ t: "review.failed", cardId: "b" });
     await tutor.end();
-    await tutor.prepare(["a"]);
+    await tutor.prepare(["a"], false);
     expect(last()).toEqual({ t: "review.situation", cardId: "a", situation: { text: "One?" } });
     expect(asked).toHaveLength(1);
   });
 
   it("doesn't hang when the student leaves mid-reply", async () => {
-    const p = tutor.prepare(["a"]);
+    const p = tutor.prepare(["a"], false);
     await new Promise((r) => setTimeout(r, 5));
     await tutor.end();
     await p;
     expect(last()).toMatchObject({ t: "review.failed", cardId: "a" });
+  });
+
+  describe("look-backs", () => {
+    const back = { cardId: "a", at: Date.now() - 30 * DAY, situation: { text: "First?" }, answer: "yes?", outcome: "missed" as const, day: 30 };
+
+    it("asks the first question again without Claude writing it, then shows the first answer", async () => {
+      replies = [mark("got", "You saw it.")];
+      tutor.setLookBack(back);
+      await tutor.prepare(["a"], false);
+      expect(asked).toEqual([]);
+      expect(last()).toEqual({ t: "review.situation", cardId: "a", situation: { text: "First?" }, lookBack: { day: 30, at: back.at } });
+      await tutor.answer("a", "no, because x", false);
+      expect(asked[0]).toContain("a right answer needs: Idea a"); // reviews from before `needs` was stored
+      expect(last()).toMatchObject({ outcome: "got", due: dueOf("a"), then: { answer: "yes?", got: false } });
+      expect(dueOf("a")).toBeGreaterThan(Date.now());
+    });
+
+    it("doesn't show the old answer before they finish", async () => {
+      replies = [mark("not", "Look here?")];
+      tutor.setLookBack(back);
+      await tutor.prepare(["a"], false);
+      await tutor.answer("a", "no", false);
+      expect(JSON.stringify(sent)).not.toContain("yes?");
+    });
+
+    it("gives practice a new situation, and drops a look-back that wasn't answered", async () => {
+      replies = [situation(1, "New?"), situation(1, "Newer?")];
+      tutor.setLookBack(back);
+      await tutor.prepare(["a"], true);
+      expect(last()).toEqual({ t: "review.situation", cardId: "a", situation: { text: "New?" } });
+      tutor.setLookBack({ ...back, cardId: "b" });
+      tutor.setLookBack(undefined);
+      await tutor.prepare(["b"], false);
+      expect(last()).toMatchObject({ cardId: "b", situation: { text: "Newer?" } });
+    });
   });
 });
