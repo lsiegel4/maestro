@@ -1,149 +1,277 @@
-// A short spaced-review sitting: recall the answer, reveal it, grade yourself.
-// Keys: Space or Enter reveals, 1-3 grade (1-2 in practice), Esc leaves.
-// Practice (from the Cards screen) looks the same but never moves the review schedule.
+// A review sitting: each idea comes back inside a situation the student hasn't seen. They type
+// (or say) what they think, the tutor judges it, and there is one nudge if it isn't there yet.
+// Practice (from the Cards screen) works the same but never moves the review schedule.
+// Keys: Enter sends or goes on, Shift+Enter starts a new line, Esc leaves (when nothing is typed).
 
-import { useEffect, useRef, useState } from "react";
-import { REVIEW_RATINGS, type ReviewCard, type ReviewRating } from "../../shared/review";
+import { lazy, Suspense, useEffect, useRef, useState, type FormEvent } from "react";
+import { MAX_ANSWER, REVIEW_BATCH, type ReviewCard, type ReviewOutcome, type Situation } from "../../shared/review";
+import { Md, MdInline } from "../blocks/Md";
 import { untilTime } from "../lib/time";
-import { endPractice, endReview, gradeReviewCard, startPractice } from "../store/actions";
-import { useStore } from "../store/store";
-import { CloseIcon } from "./icons";
+import { answerIdea, endPractice, endReview, prepareIdeas, startPractice, startReview } from "../store/actions";
+import { useStore, type Ask } from "../store/store";
+import { useVoiceInput, MicButton } from "./Voice";
 
-/** Practice only keeps score, so two answers are enough. */
-const PRACTICE_RATINGS: { rating: ReviewRating; label: string }[] = [
-  { rating: 1, label: "Missed it" },
-  { rating: 2, label: "Got it" },
-];
+/** Most situations have no drawing, and the start screen shouldn't wait for the board's code. */
+const Board = lazy(() => import("../board/Board").then((m) => ({ default: m.Board })));
 
-export function Review({ cards, practice = false }: { cards: ReviewCard[]; practice?: boolean }) {
+const solved = (o: ReviewOutcome | undefined) => o === "got" || o === "nudged";
+
+/** `rest`: cards of a practice round that come after this sitting. */
+export function Review({ cards, practice = false, rest = [] }: { cards: ReviewCard[]; practice?: boolean; rest?: ReviewCard[] }) {
   const [i, setI] = useState(0);
-  const [shown, setShown] = useState(false);
-  const [missed, setMissed] = useState<ReviewCard[]>([]);
-  const revealRef = useRef<HTMLButtonElement>(null);
-  const firstGradeRef = useRef<HTMLButtonElement>(null);
   const card = cards[i];
-  const ratings = practice ? PRACTICE_RATINGS : REVIEW_RATINGS;
-  const top = practice ? PRACTICE_RATINGS.length : REVIEW_RATINGS.length;
+  const ask = useStore((s) => (card ? s.asks[card.id] : undefined));
   const leave = practice ? endPractice : endReview;
-
-  const grade = (r: ReviewRating) => {
-    if (!card || !shown) return;
-    if (!practice) gradeReviewCard(card.id, r);
-    else if (r === 1) setMissed([...missed, card]);
-    setShown(false);
-    setI(i + 1);
-  };
-
-  useEffect(() => {
-    (shown ? firstGradeRef : revealRef).current?.focus();
-  }, [shown, i]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape") return leave();
-      if (!card) return;
-      if (!shown && (e.key === " " || e.key === "Enter")) {
-        e.preventDefault();
-        setShown(true);
-      } else if (shown && /^[1-9]$/.test(e.key) && Number(e.key) <= top) {
-        e.preventDefault();
-        grade(Number(e.key) as ReviewRating);
-      }
+      if (e.key !== "Escape" || e.defaultPrevented) return;
+      if (e.target instanceof HTMLTextAreaElement && e.target.value.trim()) return;
+      leave();
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  });
+  }, [leave]);
 
-  const label = practice ? "Practice" : "Review";
   return (
-    <section className="review" aria-label={label}>
-      <div className="review-top">
-        <span className="review-progress">
-          {card ? `${practice ? "Practice · " : ""}${i + 1} of ${cards.length}` : label}
-          {practice && <span className="review-pill">Doesn’t change your schedule</span>}
-        </span>
-        <button type="button" className="icon-button tiny" aria-label={`Leave ${label.toLowerCase()}`} onClick={leave}>
-          <CloseIcon />
-        </button>
-      </div>
-      {card ? (
-        <div className="review-card" key={card.id}>
-          <p className="review-topic">{card.topic}</p>
-          <p className="review-front">{card.front}</p>
-          {shown ? (
-            <>
-              <p className="review-back">{card.back}</p>
-              <div className="review-actions" role="group" aria-label="How did it go?">
-                {ratings.map((r, k) => (
-                  <button
-                    key={r.rating}
-                    ref={k === 0 ? firstGradeRef : undefined}
-                    type="button"
-                    className={`button${r.rating === top ? " primary" : ""}`}
-                    aria-keyshortcuts={String(r.rating)}
-                    onClick={() => grade(r.rating)}
-                  >
-                    {r.label}
-                    <kbd>{r.rating}</kbd>
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : (
-            <>
-              <p className="review-hint">Answer it in your head first.</p>
-              <div className="review-actions">
-                <button ref={revealRef} type="button" className="button primary" aria-keyshortcuts="Space" onClick={() => setShown(true)}>
-                  Show answer
-                </button>
-              </div>
-            </>
-          )}
+    <section className="review" aria-label={practice ? "Practice" : "Review"}>
+      {card && (
+        <div className="review-top">
+          <span className="review-progress">
+            {practice && "Practice · "}
+            {i + 1} of {cards.length}
+            {practice && <span className="review-pill">Doesn’t change your schedule</span>}
+          </span>
+          <button type="button" className="text-button" onClick={leave}>
+            Stop for now
+          </button>
         </div>
+      )}
+      {card ? (
+        <Idea key={card.id} card={card} ask={ask} practice={practice} last={i + 1 === cards.length} onNext={() => setI(i + 1)} />
       ) : practice ? (
-        <PracticeDone count={cards.length} missed={missed} />
+        <PracticeDone cards={cards} rest={rest} />
       ) : (
-        <ReviewDone count={cards.length} />
+        <ReviewDone cards={cards} />
       )}
     </section>
   );
 }
 
-function ReviewDone({ count }: { count: number }) {
-  const review = useStore((s) => s.review);
-  const doneRef = useRef<HTMLButtonElement>(null);
-  useEffect(() => doneRef.current?.focus(), []);
-  const next = review?.due ? "More cards are due." : review?.nextDue ? `Next review ${untilTime(review.nextDue)}.` : "";
+function Idea({ card, ask, practice, last, onNext }: { card: ReviewCard; ask: Ask | undefined; practice: boolean; last: boolean; onNext(): void }) {
+  if (!ask?.situation) {
+    return ask?.failed ? (
+      <div className="review-card" role="alert">
+        <p className="review-line">{ask.failed}</p>
+        <div className="review-actions">
+          <button type="button" className="button primary" autoFocus onClick={() => prepareIdeas([card.id])}>
+            Try again
+          </button>
+        </div>
+      </div>
+    ) : (
+      <p className="review-wait" role="status">
+        Finding somewhere new for this idea…
+      </p>
+    );
+  }
+  const { situation, tries, nudge, result } = ask;
   return (
     <div className="review-card">
-      <p className="review-front">{count ? `Done: ${count} ${count === 1 ? "card" : "cards"} reviewed.` : "Nothing is due right now."}</p>
-      {next && <p className="review-hint">{next}</p>}
+      <Look situation={situation} />
+      <Md text={situation.text} className={tries.length ? "review-situation small" : "review-situation"} />
+      {tries.map((t, k) => (
+        <div key={k}>
+          <p className="review-said">
+            <span className="mb-sr">You said: </span>
+            {t || "I don’t remember"}
+          </p>
+          {k === 0 && nudge && (
+            <p className="review-line" role="status">
+              <MdInline text={nudge} />
+            </p>
+          )}
+        </div>
+      ))}
+      {result ? (
+        <Result card={card} result={result} practice={practice} last={last} onNext={onNext} />
+      ) : (
+        <AnswerBox key={tries.length} card={card} ask={ask} practice={practice} />
+      )}
+    </div>
+  );
+}
+
+/** What there is to look at: a drawing or a few lines of code. */
+function Look({ situation }: { situation: Situation }) {
+  if (situation.code) {
+    return (
+      <pre className="review-code">
+        <code>{situation.code}</code>
+      </pre>
+    );
+  }
+  if (!situation.board) return null;
+  return (
+    <div className="review-board">
+      <Suspense>
+        <Board source={situation.board} mode="board" live={false} fill />
+      </Suspense>
+    </div>
+  );
+}
+
+function AnswerBox({ card, ask, practice }: { card: ReviewCard; ask: Ask; practice: boolean }) {
+  const [text, setText] = useState("");
+  const field = useRef<HTMLTextAreaElement>(null);
+  const voice = useVoiceInput(field, setText);
+  const again = ask.tries.length > 0;
+  useEffect(() => field.current?.focus(), []);
+
+  const send = (value: string) => {
+    if (ask.waiting) return;
+    voice.cancel();
+    answerIdea(card.id, value.trim(), practice);
+  };
+  const submit = (e?: FormEvent) => {
+    e?.preventDefault();
+    if (text.trim()) send(text);
+  };
+
+  return (
+    <form className="review-answer" onSubmit={submit}>
+      <textarea
+        ref={field}
+        className="review-input"
+        rows={3}
+        maxLength={MAX_ANSWER}
+        aria-label={again ? "Your second try" : "Your answer"}
+        placeholder={voice.hint ?? (again ? "Try again" : "Say it in your own words")}
+        value={text}
+        readOnly={ask.waiting}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            e.preventDefault();
+            submit();
+          }
+        }}
+      />
+      {ask.failed && (
+        <p className="review-failed" role="alert">
+          {ask.failed}
+        </p>
+      )}
+      <div className="review-answer-row">
+        <button type="button" className="text-button" disabled={ask.waiting} onClick={() => send("")}>
+          {again ? "I’m stuck" : "I don’t remember"}
+        </button>
+        <span className="review-answer-send">
+          <MicButton voice={voice} />
+          <button type="submit" className="button primary" disabled={ask.waiting || !text.trim()}>
+            {ask.waiting ? "Reading…" : "Send"}
+          </button>
+        </span>
+      </div>
+    </form>
+  );
+}
+
+const BACK: Record<ReviewOutcome, (when: string) => string> = {
+  got: (when) => `It comes back ${when}, somewhere new.`,
+  nudged: (when) => `You needed a nudge, so it comes back sooner: ${when}, somewhere new.`,
+  forgot: (when) => `It had slipped away, so it comes back ${when}, somewhere new.`,
+  missed: (when) => `It comes back ${when}, somewhere new.`,
+};
+
+function Result({ card, result, practice, last, onNext }: { card: ReviewCard; result: NonNullable<Ask["result"]>; practice: boolean; last: boolean; onNext(): void }) {
+  const next = useRef<HTMLButtonElement>(null);
+  useEffect(() => next.current?.focus(), []);
+  const missed = result.outcome === "missed";
+  return (
+    <div className="review-result">
+      <div className="review-verdict" role="status">
+        {!missed && (
+          <span className="review-tick" aria-hidden="true">
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 8.5l3.2 3.2L13 4.8" />
+            </svg>
+          </span>
+        )}
+        <div>
+          {missed && <p className="review-verdict-head">Not there yet.</p>}
+          <p className={missed ? "review-line" : "review-verdict-head"}>
+            <MdInline text={result.say} />
+          </p>
+        </div>
+      </div>
+      <div className="review-idea">
+        <p>
+          The idea, as you worked it out: <strong><MdInline text={card.back} /></strong>
+        </p>
+        {!practice && result.due && <p>{BACK[result.outcome](untilTime(result.due))}</p>}
+      </div>
       <div className="review-actions">
-        <button ref={doneRef} type="button" className="button primary" onClick={endReview}>
-          Back
+        <button ref={next} type="button" className="button primary" onClick={onNext}>
+          {last ? "Finish" : "Next idea"}
         </button>
       </div>
     </div>
   );
 }
 
-function PracticeDone({ count, missed }: { count: number; missed: ReviewCard[] }) {
+const ideas = (n: number) => `${n} ${n === 1 ? "idea" : "ideas"}`;
+
+function ReviewDone({ cards }: { cards: ReviewCard[] }) {
+  const review = useStore((s) => s.review);
+  const asks = useStore((s) => s.asks);
+  const doneRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => doneRef.current?.focus(), []);
+  const n = cards.length;
+  const got = cards.filter((c) => solved(asks[c.id]?.result?.outcome)).length;
+  const due = review?.due ?? 0;
+  const next = due ? `${ideas(due)} still ready. They can wait.` : review?.nextDue ? `Next review ${untilTime(review.nextDue)}.` : "";
+  return (
+    <div className="review-card">
+      <p className="review-front">{!n ? "Nothing is ready right now." : got === n ? (n === 1 ? "You got it." : `You got all ${n}.`) : `You got ${got} of ${n}.`}</p>
+      {next && <p className="review-hint">{next}</p>}
+      <div className="review-actions">
+        <button ref={doneRef} type="button" className="button primary" onClick={endReview}>
+          Done
+        </button>
+        {due > 0 && (
+          <button type="button" className="button" onClick={startReview}>
+            {due === 1 ? "One more" : `${Math.min(due, REVIEW_BATCH)} more`}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PracticeDone({ cards, rest }: { cards: ReviewCard[]; rest: ReviewCard[] }) {
+  const asks = useStore((s) => s.asks);
   const firstRef = useRef<HTMLButtonElement>(null);
   useEffect(() => firstRef.current?.focus(), []);
+  const missed = cards.filter((c) => !solved(asks[c.id]?.result?.outcome));
   const n = missed.length;
   return (
     <div className="review-card">
       <p className="review-front">
-        You got {count - n} of {count}.
+        You got {cards.length - n} of {cards.length}.
       </p>
       <div className="review-actions">
+        {rest.length > 0 && (
+          <button ref={firstRef} type="button" className="button primary" onClick={() => startPractice(rest)}>
+            {rest.length === 1 ? "One more" : `${Math.min(rest.length, REVIEW_BATCH)} more`}
+          </button>
+        )}
         {n > 0 && (
-          <button ref={firstRef} type="button" className="button primary" onClick={() => startPractice(missed)}>
+          <button ref={rest.length ? undefined : firstRef} type="button" className={`button${rest.length ? "" : " primary"}`} onClick={() => startPractice(missed)}>
             Practice the {n === 1 ? "one" : n} you missed
           </button>
         )}
-        <button ref={n > 0 ? undefined : firstRef} type="button" className={`button${n > 0 ? "" : " primary"}`} onClick={endPractice}>
+        <button ref={rest.length || n ? undefined : firstRef} type="button" className={`button${rest.length || n ? "" : " primary"}`} onClick={endPractice}>
           Back to cards
         </button>
       </div>

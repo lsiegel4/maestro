@@ -1,7 +1,7 @@
 // Local persistence with Node's built-in SQLite (WAL mode). One file at ~/.maestro/maestro.db.
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
-import { topicKey, type CardGroup, type CardInfo, type ReviewCard } from "../shared/review.js";
+import { topicKey, type CardGroup, type CardInfo, type ReviewCard, type ReviewOutcome, type Situation } from "../shared/review.js";
 import type { ChatMessage, Effort, MessageMeta, MessageStatus, ModelId, ProviderId, SessionSummary } from "../shared/protocol.js";
 
 // node:sqlite prints an ExperimentalWarning when it loads. Hide that one warning only, then
@@ -46,6 +46,20 @@ interface RawMessage {
   created_at: number;
 }
 
+/** One time an idea came back: what the student was asked and what they typed. */
+export interface ReviewRow {
+  id: string;
+  cardId: string;
+  at: number;
+  situation: Situation;
+  /** Their tries, first one first; "" is "I don't remember". */
+  answers: string[];
+  nudge?: string;
+  /** Unset when they left before finishing. */
+  outcome?: ReviewOutcome;
+  practice: boolean;
+}
+
 /** Cards outlive the chat that made it: deleting the chat only clears session_id. */
 const cardsTable = (name: string) => `CREATE TABLE IF NOT EXISTS ${name} (
   id TEXT PRIMARY KEY,
@@ -85,6 +99,19 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE INDEX IF NOT EXISTS messages_by_session ON messages(session_id, created_at);
 ${cardsTable("cards")}
 CREATE INDEX IF NOT EXISTS cards_by_due ON cards(due);
+-- Every review the student answered: the situation (JSON) and their own words (JSON array). Kept so a
+-- situation never repeats, and to show students later how they used to think.
+CREATE TABLE IF NOT EXISTS reviews (
+  id TEXT PRIMARY KEY,
+  card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  at INTEGER NOT NULL,
+  situation TEXT NOT NULL,
+  answers TEXT NOT NULL,
+  nudge TEXT,
+  outcome TEXT,
+  practice INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reviews_by_card ON reviews(card_id, at);
 -- Topics the student is done with (topicKey): their cards stay but leave the warm-up review.
 CREATE TABLE IF NOT EXISTS paused_topics (
   topic TEXT PRIMARY KEY,
@@ -250,6 +277,27 @@ export class Store {
     return rows.filter((c) => !paused.has(topicKey(c.topic))).slice(0, limit);
   }
 
+  reviewCard(id: string): ReviewCard | undefined {
+    return this.db.prepare("SELECT id, topic, front, back FROM cards WHERE id = ?").get(id) as unknown as ReviewCard | undefined;
+  }
+
+  /** Written after each try, so a first answer is kept even if they leave halfway. */
+  saveReview(r: ReviewRow): void {
+    if (!this.reviewCard(r.cardId)) return; // deleted in another tab meanwhile
+    this.db
+      .prepare(
+        `INSERT INTO reviews (id, card_id, at, situation, answers, nudge, outcome, practice) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET answers = excluded.answers, nudge = excluded.nudge, outcome = excluded.outcome`,
+      )
+      .run(r.id, r.cardId, r.at, JSON.stringify(r.situation), JSON.stringify(r.answers), r.nudge ?? null, r.outcome ?? null, r.practice ? 1 : 0);
+  }
+
+  /** What the student was asked about this card before, latest first. */
+  usedSituations(cardId: string, limit: number): string[] {
+    const rows = this.db.prepare("SELECT situation FROM reviews WHERE card_id = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(cardId, limit) as { situation: string }[];
+    return rows.map((r) => (JSON.parse(r.situation) as Situation).text);
+  }
+
   cardState(id: string): string | undefined {
     const r = this.db.prepare("SELECT state FROM cards WHERE id = ?").get(id) as { state: string } | undefined;
     return r?.state;
@@ -259,7 +307,7 @@ export class Store {
     this.db.prepare("UPDATE cards SET state = ?, due = ?, last_rating = ? WHERE id = ?").run(state, due, rating ?? null, id);
   }
 
-  /** Cards the student marked "Forgot" at their latest review, oldest first (not paused topics). */
+  /** Cards the student didn't remember or got wrong at their latest review, oldest first (not paused topics). */
   forgottenCards(): { sessionId: string | null; topic: string; front: string }[] {
     const paused = this.pausedSet();
     const rows = this.db

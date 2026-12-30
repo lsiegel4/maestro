@@ -1,6 +1,6 @@
 // Strict parsing of browser messages: unknown shapes are rejected, meta is whitelisted.
 import { LEARNING_PREFS, isLearningPref, normalizePrefs } from "../shared/prefs.js";
-import { MAX_FIELD, MAX_GROUP_NAME, MAX_GROUP_TOPICS, MAX_TOPIC, topicKey } from "../shared/review.js";
+import { MAX_ANSWER, MAX_FIELD, MAX_GROUP_NAME, MAX_GROUP_TOPICS, MAX_TOPIC, REVIEW_BATCH, topicKey } from "../shared/review.js";
 import { EFFORT_OPTIONS, MAX_FOLDERS, MAX_PDF_PAGES, MAX_PHOTOS, MAX_VOICE_CHUNK, MODEL_OPTIONS, type Attachment, type ClientMsg, type SharedFolder, type Effort, type MessageKind, type MessageMeta, type ModelId } from "../shared/protocol.js";
 
 const MODELS = new Set<string>(MODEL_OPTIONS.map((m) => m.id));
@@ -118,10 +118,14 @@ export function parseClientMsg(raw: string): Result {
       return { ok: true, msg: { t: v.t, sessionId: v.sessionId, model: v.model as ModelId | undefined, effort: v.effort as Effort | undefined, title: v.title as string | undefined } };
     case "review.check":
     case "review.start":
+    case "review.end":
       return { ok: true, msg: { t: v.t } };
-    case "review.grade":
-      if (!id(v.cardId) || (v.rating !== 1 && v.rating !== 2 && v.rating !== 3)) return bad;
-      return { ok: true, msg: { t: v.t, cardId: v.cardId, rating: v.rating } };
+    case "review.prepare":
+      if (!Array.isArray(v.cardIds) || !v.cardIds.length || v.cardIds.length > REVIEW_BATCH || !v.cardIds.every(id)) return bad;
+      return { ok: true, msg: { t: v.t, cardIds: [...new Set(v.cardIds)] } };
+    case "review.answer":
+      if (!id(v.cardId) || !str(v.text, MAX_ANSWER) || typeof v.practice !== "boolean") return bad;
+      return { ok: true, msg: { t: v.t, cardId: v.cardId, text: v.text, practice: v.practice } };
     case "cards.list":
       return { ok: true, msg: { t: v.t } };
     case "card.edit":

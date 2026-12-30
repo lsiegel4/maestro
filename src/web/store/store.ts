@@ -16,7 +16,7 @@ import {
   type SessionSummary,
 } from "../../shared/protocol";
 import { normalizePrefs, type LearningPref } from "../../shared/prefs";
-import type { CardGroup, CardInfo, ReviewCard } from "../../shared/review";
+import type { CardGroup, CardInfo, ReviewCard, ReviewOutcome, Situation } from "../../shared/review";
 import type { ConnState } from "../lib/socket";
 import { load } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
@@ -35,6 +35,20 @@ export interface Notice {
 export interface Pending {
   text: string;
   meta?: MessageMeta;
+}
+
+/** One idea in the review on screen, from asking for its situation to the tutor's verdict. */
+export interface Ask {
+  situation?: Situation;
+  /** What the student answered so far; "" is "I don't remember". */
+  tries: string[];
+  /** The answer being judged now. */
+  sent?: string;
+  nudge?: string;
+  result?: { outcome: ReviewOutcome; say: string; due?: number };
+  /** The tutor is writing the situation or judging an answer. */
+  waiting: boolean;
+  failed?: string;
 }
 
 export interface State {
@@ -70,12 +84,14 @@ export interface State {
   review: { due: number; total: number; nextDue: number | null } | null;
   /** The cards of a review sitting in progress (null when not reviewing). */
   reviewCards: ReviewCard[] | null;
+  /** The ideas of the review or practice on screen, by card id. */
+  asks: Record<string, Ask>;
   /** The Cards screen shows in place of the start screen. */
   cardsOpen: boolean;
   /** Every card, paused and mastered topics (topicKey) and saved groups, for the Cards screen (null until loaded). */
   deck: { cards: CardInfo[]; paused: string[]; mastered: Record<string, number>; groups: CardGroup[] } | null;
   /** A practice round in progress (round tells rounds apart): practice never moves the review schedule. */
-  practice: { cards: ReviewCard[]; round: number } | null;
+  practice: { cards: ReviewCard[]; rest: ReviewCard[]; round: number } | null;
   /** Predictions the student locked in before seeing a board, by board key. */
   predictions: Record<string, string>;
   /** Interface notes for the tutor (a prediction, board settings), sent with the next message. */
@@ -117,6 +133,7 @@ export function initialState(): State {
     more: normalizePrefs(load<unknown>(MORE_KEY, [])),
     review: null,
     reviewCards: null,
+    asks: {},
     cardsOpen: false,
     deck: null,
     practice: null,
@@ -190,6 +207,19 @@ export function applyDeltas(s: State, deltas: Delta[]): Partial<State> | null {
     }
   }
   return { messages, messageIds };
+}
+
+function nextAsk(a: Ask, msg: Extract<ServerMsg, { t: "review.situation" | "review.nudge" | "review.result" | "review.failed" }>): Ask {
+  switch (msg.t) {
+    case "review.situation":
+      return { situation: msg.situation, tries: [], waiting: false };
+    case "review.failed":
+      return { ...a, sent: undefined, waiting: false, failed: msg.message };
+    case "review.nudge":
+      return { situation: a.situation, tries: [...a.tries, a.sent ?? ""], nudge: msg.say, waiting: false };
+    case "review.result":
+      return { situation: a.situation, tries: [...a.tries, a.sent ?? ""], nudge: a.nudge, result: { outcome: msg.outcome, say: msg.say, due: msg.due }, waiting: false };
+  }
 }
 
 /** Pure: how a server message changes state. Returns null when nothing changes. */
@@ -269,7 +299,16 @@ export function reduce(s: State, msg: ServerMsg): Partial<State> | null {
       return { review: { due: msg.due, total: msg.total, nextDue: msg.nextDue } };
 
     case "review.cards":
-      return { reviewCards: msg.cards };
+      return { reviewCards: msg.cards, asks: {} };
+
+    case "review.situation":
+    case "review.nudge":
+    case "review.result":
+    case "review.failed": {
+      const a = s.asks[msg.cardId];
+      if (!a) return null; // another tab's review
+      return { asks: { ...s.asks, [msg.cardId]: nextAsk(a, msg) } };
+    }
 
     case "cards.list":
       return { deck: { cards: msg.cards, paused: msg.paused, mastered: msg.mastered, groups: msg.groups } };

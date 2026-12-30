@@ -30,6 +30,30 @@ function run(state: State, ...msgs: ServerMsg[]): State {
 
 const opened = (): State => ({ ...initialState(), currentId: "s1", loading: true });
 
+describe("a review", () => {
+  const start = (): State => ({ ...initialState(), asks: { a: { tries: [], waiting: true } } });
+  const situation = { text: "What happens?" };
+
+  it("goes from the situation through a nudge to the verdict", () => {
+    let s = run(start(), { t: "review.situation", cardId: "a", situation });
+    expect(s.asks.a).toEqual({ situation, tries: [], waiting: false });
+    s.asks.a = { ...s.asks.a!, sent: "no", waiting: true };
+    s = run(s, { t: "review.nudge", cardId: "a", say: "Look here?" });
+    expect(s.asks.a).toEqual({ situation, tries: ["no"], nudge: "Look here?", waiting: false });
+    s.asks.a = { ...s.asks.a!, sent: "oh, x", waiting: true };
+    s = run(s, { t: "review.result", cardId: "a", outcome: "nudged", say: "You saw it.", due: 5 });
+    expect(s.asks.a).toMatchObject({ tries: ["no", "oh, x"], nudge: "Look here?", result: { outcome: "nudged", say: "You saw it.", due: 5 } });
+  });
+
+  it("keeps the question after a failure and ignores another tab's review", () => {
+    let s = run(start(), { t: "review.situation", cardId: "a", situation });
+    s.asks.a = { ...s.asks.a!, sent: "no", waiting: true };
+    s = run(s, { t: "review.failed", cardId: "a", message: "Can't reach Claude." });
+    expect(s.asks.a).toMatchObject({ situation, tries: [], waiting: false, failed: "Can't reach Claude." });
+    expect(reduce(s, { t: "review.situation", cardId: "other", situation })).toBeNull();
+  });
+});
+
 describe("reduce", () => {
   it("loads a session and clears loading", () => {
     const s = run(opened(), { t: "session.state", session: session("s1"), messages: [msg("u1", "user", "hi")] });

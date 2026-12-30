@@ -20,7 +20,7 @@ export function CardsScreen() {
   if (practice) {
     return (
       <main className="start">
-        <Review key={practice.round} cards={practice.cards} practice />
+        <Review key={practice.round} cards={practice.cards} rest={practice.rest} practice />
       </main>
     );
   }
@@ -190,7 +190,7 @@ function CardRow({ card, paused, now, onDelete }: { card: CardInfo; paused: bool
       <div className="deck-card-body">
         <p className="deck-q">
           {card.front}
-          {card.forgot && <span className="deck-tag">Forgot last time</span>}
+          {card.forgot && <span className="deck-tag">Missed last time</span>}
         </p>
         {shown ? (
           <p className="deck-a">{card.back}</p>

@@ -1,4 +1,5 @@
-// Spaced review: recall cards the tutor saves with a <remember> block, scheduled with FSRS.
+// Spaced review: ideas the tutor saves with a <remember> block, scheduled with FSRS. Each time one
+// comes back, it is inside a new situation the tutor writes, and the tutor judges the answer.
 
 export interface ReviewCard {
   id: string;
@@ -11,7 +12,7 @@ export interface ReviewCard {
 export interface CardInfo extends ReviewCard {
   /** When it next comes up in the warm-up review. */
   due: number;
-  /** Marked "Forgot" at its latest review. */
+  /** Not remembered, or missed, at its latest review. */
   forgot: boolean;
 }
 
@@ -25,17 +26,27 @@ export interface CardGroup {
 /** Topics match whatever their case or spacing, so two chats on "Recursion" share one group. */
 export const topicKey = (topic: string): string => topic.trim().toLowerCase();
 
-/** Student's self-grade after seeing the answer: forgot, hard, got it. */
+/** For the schedule: forgot, needed help, got it. */
 export type ReviewRating = 1 | 2 | 3;
 
-export const REVIEW_RATINGS: { rating: ReviewRating; label: string }[] = [
-  { rating: 1, label: "Forgot" },
-  { rating: 2, label: "Hard" },
-  { rating: 3, label: "Got it" },
-];
+/** Something the student hasn't seen before, where a saved idea settles the question. */
+export interface Situation {
+  text: string;
+  /** Chalkboard commands or a few lines of code, when seeing it helps. Never both. */
+  board?: string;
+  code?: string;
+}
 
-/** Cards in one review sitting: about a minute and a half. */
-export const REVIEW_BATCH = 8;
+/** got: right the first time. nudged: right after one nudge. forgot: right, but only after being
+ *  shown the idea. missed: not right after two tries. */
+export type ReviewOutcome = "got" | "nudged" | "forgot" | "missed";
+
+export const OUTCOME_RATING: Record<ReviewOutcome, ReviewRating> = { got: 3, nudged: 2, forgot: 1, missed: 1 };
+
+/** Ideas in one sitting: about four minutes of thinking and typing. */
+export const REVIEW_BATCH = 3;
+
+export const MAX_ANSWER = 4000;
 
 export const MAX_FIELD = 500;
 export const MAX_TOPIC = 200; // a topic falls back to the chat title (up to 200)

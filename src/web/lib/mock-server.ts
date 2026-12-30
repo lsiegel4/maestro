@@ -7,7 +7,7 @@
 
 import type { ChatMessage, ClientMsg, ProviderStatus, ServerMsg, SessionSummary } from "../../shared/protocol";
 import { MODEL_OPTIONS } from "../../shared/protocol";
-import { topicKey, type CardGroup, type ReviewCard } from "../../shared/review";
+import { topicKey, type CardGroup, type ReviewCard, type Situation } from "../../shared/review";
 import { setSocketFactory, type SocketLike } from "./socket";
 
 const REPLIES = [
@@ -89,6 +89,12 @@ text 660 160 "slope at P: {2a P.x}" size=lg color=pink
 </board>`,
 ];
 
+const SITUATIONS: Record<string, Situation> = {
+  k1: { text: "Four friends are planning a trip. Each has said, \u201cI\u2019ll confirm once the friend I\u2019m watching confirms,\u201d as drawn. All four keep their word. A month later, what has happened to the trip, and why?", board: 'text 250 130 "Hui Min" size=lg align=middle\ntext 750 130 "Tariq" size=lg align=middle\ntext 750 490 "Sofia" size=lg align=middle\ntext 250 490 "Kofi" size=lg align=middle\narrow 360 120 650 120 label="watches"\narrow 750 180 750 430\narrow 650 480 360 480\narrow 250 430 250 180' },
+  k2: { text: "Your friend runs `dive(2)` and expects it to stop after three lines. What happens instead, and why?", code: 'def dive(n):\n    if n == 0:\n        return\n    print("in", n)\n    dive(n)' },
+  k3: { text: "Lucía tells you: \u201cEvery summer we ___ (ir) to my grandmother\u2019s house.\u201d Your classmate writes *fuimos*. What do you tell them, and why?" },
+};
+
 const now = Date.now();
 const MIN = 60_000;
 
@@ -128,6 +134,7 @@ class MockSocket implements SocketLike {
     { id: "k2", topic: "How recursion works", front: "What must each recursive call do to its input?", back: "Move it closer to the base case, or it never gets there." },
     { id: "k3", topic: "Spanish preterite vs. imperfect", front: "“Cuando era niño, ___ (jugar) al fútbol.” Which tense, and why?", back: "Imperfect (jugaba): a habit in the past, with no clear start or end." },
   ];
+  private tried = new Set<string>();
   private deck = { cards: [] as ReviewCard[], paused: [] as string[], mastered: {} as Record<string, number>, groups: [] as CardGroup[] };
   private cardsList(): ServerMsg {
     if (!this.deck.cards.length) this.deck.cards = this.cards.slice();
@@ -170,9 +177,30 @@ class MockSocket implements SocketLike {
         return this.emit(this.reviewStatus());
       case "review.start":
         return this.emit({ t: "review.cards", cards: this.cards.slice() });
-      case "review.grade":
-        this.cards = this.cards.filter((c) => c.id !== msg.cardId);
-        return this.emit(this.reviewStatus());
+      case "review.prepare":
+        msg.cardIds.forEach((cardId, i) => {
+          this.tried.delete(cardId);
+          setTimeout(() => this.emit({ t: "review.situation", cardId, situation: SITUATIONS[cardId] ?? SITUATIONS.k1! }), 900 * (i + 1));
+        });
+        return;
+      case "review.answer": {
+        // The mock takes any answer of six words or more.
+        const { cardId } = msg;
+        const got = msg.text.trim().split(/\s+/).length >= 6;
+        const again = this.tried.has(cardId);
+        this.tried.add(cardId);
+        setTimeout(() => {
+          if (!got && !again) return this.emit({ t: "review.nudge", cardId, say: "Follow one step at a time: what is still waiting when the last one starts?" });
+          if (!msg.practice) this.cards = this.cards.filter((c) => c.id !== cardId);
+          const outcome = !got ? "missed" : again ? "nudged" : "got";
+          const say = got ? "You saw that nothing ever comes back to the first one." : "Your answer leaves open what the first one is waiting for.";
+          this.emit({ t: "review.result", cardId, outcome, say, due: msg.practice ? undefined : Date.now() + (got && !again ? 5 : 2) * 86_400_000 });
+          this.emit(this.reviewStatus());
+        }, 1200);
+        return;
+      }
+      case "review.end":
+        return;
       case "cards.list":
         return this.emit(this.cardsList());
       case "card.edit":
