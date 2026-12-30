@@ -19,7 +19,8 @@ import {
 import { Store, toSummary, type SessionRow } from "./db.js";
 import type { LearningPref } from "../shared/prefs.js";
 import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
-import { gradeCard, newCardState } from "./review.js";
+import { newCardState } from "./review.js";
+import { ReviewTutor } from "./review-tutor.js";
 import { collectHistory, historyNote } from "./history.js";
 import { photoNote } from "../shared/photos.js";
 import { findPicture, PICTURE_TOOL } from "./pictures.js";
@@ -29,7 +30,7 @@ import { speechEngine } from "./speech-model.js";
 import { VoiceHub } from "./voice.js";
 import { attachMaterial, describeToolUse, materialNote, removeChatMaterials, savePage, type ChatMaterial } from "./materials.js";
 import { childEnv, detectClaudeCode, INSTALL_HINT, startLogin, type ClaudeDetection, type LoginHandle } from "./providers/claude-code.js";
-import { ClaudeProcess, type ExitInfo, type UserContent } from "./providers/claude-process.js";
+import { ClaudeProcess, type ClaudeProcessOptions, type ExitInfo, type UserContent } from "./providers/claude-process.js";
 import { CRASH_MESSAGE, describeFailure, NOT_LOGGED_IN_MESSAGE, type FailureInfo, type StreamEvent, type TurnUsage } from "./providers/claude-stream.js";
 
 export { DEFAULT_TITLE };
@@ -110,6 +111,7 @@ export class MaestroService {
   private log: (line: string) => void;
   private systemPrompt: string;
   private voice: VoiceHub;
+  private reviews: ReviewTutor;
   /** Where Claude Code reaches the picture tool ("http://127.0.0.1:4317/mcp/"), once the server listens. */
   toolBase?: string;
   /** Each tutor process's secret key for the tool, and the chat it works for (null: a spare). */
@@ -120,6 +122,7 @@ export class MaestroService {
     this.log = opts.log ?? ((l) => console.log(l));
     this.systemPrompt = opts.systemPrompt ?? TUTOR_SYSTEM_PROMPT;
     this.voice = new VoiceHub(speechEngine, this.log);
+    this.reviews = new ReviewTutor(this.store, (o) => this.startReviewProcess(o), this.opts.broadcast, this.log);
     this.sweeper = setInterval(() => this.sweepIdle(), 60_000);
     this.sweeper.unref();
     void this.detect();
@@ -236,17 +239,18 @@ export class MaestroService {
         return reply(this.reviewStatus());
       case "review.start":
         return reply({ t: "review.cards", cards: this.store.dueCards(Date.now(), REVIEW_BATCH) });
-      case "review.grade": {
-        const state = this.store.cardState(msg.cardId);
-        if (!state) return;
-        const next = gradeCard(state, msg.rating, Date.now());
-        this.store.updateCard(msg.cardId, next.state, next.due, msg.rating);
+      case "review.prepare":
+        return this.reviews.prepare(msg.cardIds);
+      case "review.answer":
+        await this.reviews.answer(msg.cardId, msg.text, msg.practice);
         return this.opts.broadcast(this.reviewStatus());
-      }
+      case "review.end":
+        return this.reviews.end();
       case "cards.list":
         return reply(this.cardsList());
       case "card.edit":
         this.store.editCard(msg.cardId, msg.front, msg.back);
+        this.reviews.forget(msg.cardId);
         return this.cardsChanged();
       case "card.delete":
         this.store.deleteCard(msg.cardId);
@@ -483,6 +487,14 @@ export class MaestroService {
       },
     });
     this.spare = { proc, claudeSessionId, owner };
+  }
+
+  /** A process for a review sitting: no tools, its own instructions. */
+  private async startReviewProcess(o: Pick<ClaudeProcessOptions, "systemPrompt" | "onEvent" | "onExit">): Promise<ClaudeProcess> {
+    let det = await this.detect();
+    if (!det.bin || !det.status.loggedIn) det = await this.detect(true);
+    if (!det.bin || !det.status.loggedIn) throw new Error(det.bin ? NOT_LOGGED_IN_MESSAGE : (det.status.problem ?? INSTALL_HINT));
+    return new ClaudeProcess({ bin: det.bin, cwd: this.opts.workspace, env: det.env, model: DEFAULT_MODEL, effort: DEFAULT_EFFORT, claudeSessionId: randomUUID(), resume: false, ...o });
   }
 
   private takeSpare(model: string, effort: string) {
@@ -823,6 +835,7 @@ export class MaestroService {
     clearInterval(this.sweeper);
     this.signIn?.cancel();
     this.voice.shutdown();
+    void this.reviews.end();
     const procs = [...this.runtimes.values(), { proc: this.spare?.proc }].map((rt) => rt.proc).filter((p): p is ClaudeProcess => !!p?.alive);
     await Promise.race([Promise.all(procs.map((p) => p.kill())), new Promise((r) => setTimeout(r, 4000))]);
   }

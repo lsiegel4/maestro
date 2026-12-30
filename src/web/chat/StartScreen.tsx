@@ -21,7 +21,7 @@ export function StartScreen() {
   if (reviewCards) {
     return (
       <main className="start">
-        <Review cards={reviewCards} />
+        <Review key={reviewCards.map((c) => c.id).join()} cards={reviewCards} />
       </main>
     );
   }
@@ -128,17 +128,23 @@ function StartForm() {
   );
 }
 
-/** Due review cards, offered as a short warm-up before a new lesson. */
+/** Ideas that are due, offered as a short warm-up before a new lesson. */
 function ReviewCue({ disabled }: { disabled: boolean }) {
   const due = useStore((s) => s.review?.due ?? 0);
   if (!due) return null;
   const n = Math.min(due, REVIEW_BATCH);
   return (
     <button type="button" className="review-cue" disabled={disabled} onClick={startReview}>
-      <span className="review-cue-title">Warm up with a quick review</span>
-      <span className="review-cue-meta">
-        {n} {n === 1 ? "card" : "cards"} · about {n * 12 < 60 ? "a minute" : `${Math.round((n * 12) / 60)} min`}
+      <span>
+        <span className="review-cue-title">
+          {due} {due === 1 ? "idea is" : "ideas are"} ready to come back
+        </span>
+        <span className="review-cue-meta">
+          {due > n ? `New situations, ${n} at a time, ` : due === 1 ? "A new situation, " : "New situations, "}
+          {n === 1 ? "about a minute" : `about ${n + 1} minutes`}
+        </span>
       </span>
+      <span aria-hidden="true">→</span>
     </button>
   );
 }

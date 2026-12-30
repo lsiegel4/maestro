@@ -285,7 +285,7 @@ Archimedes' principle = 0
 
 The first message of a new chat carries a hidden `[history]` note built from earlier
 chats (src/server/history.ts): per topic, the latest levels and notes, plus review cards
-the student marked "Forgot" at their latest review. At most 6 topics, most recent first,
+the student forgot or missed at their latest review. At most 6 topics, most recent first,
 about 1500 characters. Deleting a chat removes it from the history.
 
 ## Student files
@@ -324,8 +324,17 @@ Recall cards for spaced review, as `Q:` / `A:` line pairs (a line without a pref
 continues the field above). The tutor adds one right after the student works out a
 key idea; the answer is the student's own conclusion. The transcript shows only
 "Saved for review" with the question. Cards are stored locally (SQLite), scheduled
-with FSRS (day-level intervals), offered on the start screen as a short warm-up,
-and deleted with their chat. A question repeated in the same chat is not added twice.
+with FSRS (day-level intervals) and outlive their chat. A question repeated in the
+same chat is not added twice.
+
+The student never sees the same card twice. When ideas are due, the start screen
+offers three at a time, and a separate review tutor (src/server/review-prompt.ts,
+its own Claude Code process with no tools) writes a new situation for each, steering
+clear of the ones it used before. The student types an answer, the tutor judges it,
+and there is one nudge if it isn't right yet. The app sets the schedule: right first
+time counts as Good, after a nudge as Hard, and a miss or "I don't remember" as Again.
+Situations and the student's own words are kept in the `reviews` table. Practice on
+the Cards screen works the same way without moving the schedule.
 
 ```
 <remember topic="Buoyancy">

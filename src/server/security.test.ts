@@ -215,3 +215,15 @@ describe("childEnv API key handling", () => {
     expect(childEnv(base, { dropApiKey: true }).PATH).toBe("/bin");
   });
 });
+
+describe("review messages", () => {
+  const parse = (m: unknown) => parseClientMsg(JSON.stringify(m));
+  it("takes one sitting of cards and an answer that may be empty", () => {
+    expect(parse({ t: "review.prepare", cardIds: ["a", "b", "a"] })).toEqual({ ok: true, msg: { t: "review.prepare", cardIds: ["a", "b"] } });
+    expect(parse({ t: "review.prepare", cardIds: [] }).ok).toBe(false);
+    expect(parse({ t: "review.prepare", cardIds: ["a", "b", "c", "d"] }).ok).toBe(false);
+    expect(parse({ t: "review.answer", cardId: "a", text: "", practice: false }).ok).toBe(true);
+    expect(parse({ t: "review.answer", cardId: "a", text: "x" }).ok).toBe(false);
+    expect(parse({ t: "review.answer", cardId: "a", text: "x".repeat(4001), practice: true }).ok).toBe(false);
+  });
+});

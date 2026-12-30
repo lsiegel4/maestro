@@ -2,7 +2,7 @@
 // One socket per browser tab at ws://127.0.0.1:<port>/ws, JSON text frames.
 
 import type { LearningPref } from "./prefs.js";
-import type { CardGroup, CardInfo, ReviewCard, ReviewRating } from "./review.js";
+import type { CardGroup, CardInfo, ReviewCard, ReviewOutcome, Situation } from "./review.js";
 
 export type ProviderId = "claude-code";
 export type ModelId = "haiku" | "sonnet" | "opus";
@@ -145,9 +145,16 @@ export type ClientMsg =
   | { t: "prefs.set"; more: LearningPref[] }
   /** Ask for review.status (due counts change with the clock, not only with events). */
   | { t: "review.check" }
-  /** Ask for the cards due now (answered with review.cards). */
+  /** Ask for the ideas due now, one sitting's worth (answered with review.cards). */
   | { t: "review.start" }
-  | { t: "review.grade"; cardId: string; rating: ReviewRating }
+  /** Have the tutor write a new situation for each of these ideas (each answered with
+   *  review.situation or review.failed). */
+  | { t: "review.prepare"; cardIds: string[] }
+  /** The student's answer to an idea's situation; empty text is "I don't remember". Answered with
+   *  review.nudge (one more try), review.result or review.failed. practice: the schedule stays put. */
+  | { t: "review.answer"; cardId: string; text: string; practice: boolean }
+  /** The student left the review. */
+  | { t: "review.end" }
   /** Ask for every card, paused topics and saved groups (answered with cards.list). */
   | { t: "cards.list" }
   /** Fix a card's wording; its place in the review schedule stays. */
@@ -178,6 +185,12 @@ export type ServerMsg =
   | { t: "tutor.done"; sessionId: string; messageId: string; status: MessageStatus; error?: string; timing?: TurnTiming }
   | { t: "review.status"; due: number; total: number; nextDue: number | null }
   | { t: "review.cards"; cards: ReviewCard[] }
+  | { t: "review.situation"; cardId: string; situation: Situation }
+  | { t: "review.nudge"; cardId: string; say: string }
+  /** due: when the idea comes back (not set in practice). */
+  | { t: "review.result"; cardId: string; outcome: ReviewOutcome; say: string; due?: number }
+  /** The tutor couldn't write this idea's situation or judge its answer. */
+  | { t: "review.failed"; cardId: string; message: string }
   /** Every card, oldest first; paused topics (as topicKey); when topics were mastered (topicKey to ms); saved
    *  groups. Sent to every tab after a change. */
   | { t: "cards.list"; cards: CardInfo[]; paused: string[]; mastered: Record<string, number>; groups: CardGroup[] }

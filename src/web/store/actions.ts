@@ -9,8 +9,8 @@ import { load, save } from "../lib/storage";
 import type { Settings } from "../lib/suggest";
 import { lastMessage } from "./derive";
 import { normalizePrefs, type LearningPref } from "../../shared/prefs";
-import { topicKey, type ReviewCard, type ReviewRating } from "../../shared/review";
-import { applyDeltas, dispatch, makeNotice, MORE_KEY, SETTINGS_KEY, useStore, type Pending, type Retry } from "./store";
+import { REVIEW_BATCH, topicKey, type ReviewCard } from "../../shared/review";
+import { applyDeltas, dispatch, makeNotice, MORE_KEY, SETTINGS_KEY, useStore, type Ask, type Pending, type Retry } from "./store";
 
 const LAST_SESSION_KEY = "maestro.lastSession";
 
@@ -64,6 +64,7 @@ function receive(msg: ServerMsg): void {
     const last = load<string | null>(LAST_SESSION_KEY, null);
     if (!s.currentId && !s.creating && last && msg.sessions.some((x) => x.id === last)) openSession(last);
   }
+  if (msg.t === "review.cards") prepareIdeas(msg.cards.map((c) => c.id));
   if (msg.t === "session.created") rememberSession(useStore.getState().currentId);
   if (msg.t === "tutor.done" && queued) {
     const q = queued;
@@ -84,6 +85,7 @@ export function startConnection(): void {
       if (state !== "open") {
         endFolderWaits();
         endVoice();
+        loseReviewReplies();
       }
       useStore.setState((s) => {
         const conn = { state, attempts, everOpen: s.conn.everOpen || state === "open" };
@@ -367,8 +369,28 @@ export function startReview(): void {
   send({ t: "review.start" });
 }
 
-export function gradeReviewCard(cardId: string, rating: ReviewRating): void {
-  send({ t: "review.grade", cardId, rating });
+/** Have the tutor write new situations for these ideas. */
+export function prepareIdeas(cardIds: string[]): void {
+  if (!cardIds.length || !send({ t: "review.prepare", cardIds })) return;
+  const fresh = Object.fromEntries(cardIds.map((id): [string, Ask] => [id, { tries: [], waiting: true }]));
+  useStore.setState((s) => ({ asks: { ...s.asks, ...fresh } }));
+}
+
+/** The student's answer to an idea's situation; "" is "I don't remember". */
+export function answerIdea(cardId: string, text: string, practice: boolean): void {
+  if (!send({ t: "review.answer", cardId, text, practice })) return;
+  useStore.setState((s) => {
+    const a = s.asks[cardId];
+    return a ? { asks: { ...s.asks, [cardId]: { ...a, sent: text, waiting: true, failed: undefined } } } : {};
+  });
+}
+
+/** A reply that was on its way can't arrive on a lost connection: offer to try again. */
+function loseReviewReplies(): void {
+  const { asks } = useStore.getState();
+  if (!Object.values(asks).some((a) => a.waiting)) return;
+  const lost = (a: Ask): Ask => (a.waiting ? { ...a, sent: undefined, waiting: false, failed: "Lost the connection to Maestro. Try again." } : a);
+  useStore.setState({ asks: Object.fromEntries(Object.entries(asks).map(([id, a]) => [id, lost(a)])) });
 }
 
 /** The student asks for the mastery check from the skill map. */
@@ -378,7 +400,8 @@ export function askMastery(): void {
 }
 
 export function endReview(): void {
-  useStore.setState({ reviewCards: null });
+  useStore.setState({ reviewCards: null, asks: {} });
+  connection.send({ t: "review.end" });
   checkReview();
 }
 
@@ -422,16 +445,20 @@ export function deleteGroup(groupId: string): void {
   patchDeck((d) => ({ groups: d.groups.filter((g) => g.id !== groupId) }));
 }
 
-/** A practice round in shuffled order. */
+/** Practice in shuffled order, one sitting at a time. */
 export function startPractice(cards: ReviewCard[]): void {
   const order = cards.slice();
   for (let i = order.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
     [order[i], order[j]] = [order[j]!, order[i]!];
   }
-  if (order.length) useStore.setState((s) => ({ practice: { cards: order, round: (s.practice?.round ?? 0) + 1 } }));
+  if (!order.length) return;
+  const cardsNow = order.slice(0, REVIEW_BATCH);
+  useStore.setState((s) => ({ practice: { cards: cardsNow, rest: order.slice(REVIEW_BATCH), round: (s.practice?.round ?? 0) + 1 }, asks: {} }));
+  prepareIdeas(cardsNow.map((c) => c.id));
 }
 
 export function endPractice(): void {
-  useStore.setState({ practice: null });
+  useStore.setState({ practice: null, asks: {} });
+  connection.send({ t: "review.end" });
 }
