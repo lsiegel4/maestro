@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
 import type { FirstReview } from "./look-back.js";
 import { topicKey, type CardGroup, type CardInfo, type ReviewCard, type ReviewOutcome, type Situation } from "../shared/review.js";
+import type { WaitOutcome, WaitProject } from "../shared/waiting.js";
 import type { ChatMessage, Effort, MessageMeta, MessageStatus, ModelId, ProviderId, SessionSummary } from "../shared/protocol.js";
 
 // node:sqlite prints an ExperimentalWarning when it loads. Hide that one warning only, then
@@ -63,6 +64,19 @@ export interface ReviewRow {
   practice: boolean;
   /** Set on a look-back: 7, 30 or 90. */
   lookBack?: number;
+}
+
+/** A question asked while Claude Code worked in the project at `path`. */
+export interface SavedWaitQuestion {
+  id: string;
+  path: string;
+  at: number;
+  question: string;
+  needs: string;
+  idea: string;
+  answers: string[];
+  outcome?: WaitOutcome;
+  after?: string;
 }
 
 /** Cards outlive the chat that made it: deleting the chat only clears session_id. */
@@ -128,6 +142,25 @@ CREATE TABLE IF NOT EXISTS paused_topics (
 CREATE TABLE IF NOT EXISTS mastered_topics (
   topic TEXT PRIMARY KEY,
   mastered_at INTEGER NOT NULL
+);
+-- Projects Claude Code was used in, and whether Maestro may read them to ask questions (allowed = 1).
+CREATE TABLE IF NOT EXISTS wait_projects (
+  path TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  allowed INTEGER NOT NULL,
+  added_at INTEGER NOT NULL
+);
+-- Questions asked while Claude Code worked, so none repeats; answers is a JSON array.
+CREATE TABLE IF NOT EXISTS wait_questions (
+  id TEXT PRIMARY KEY,
+  path TEXT NOT NULL,
+  at INTEGER NOT NULL,
+  question TEXT NOT NULL,
+  needs TEXT NOT NULL,
+  idea TEXT NOT NULL,
+  answers TEXT NOT NULL,
+  outcome TEXT,
+  after TEXT
 );
 -- Topics saved to practice together; topics is a JSON array of names.
 CREATE TABLE IF NOT EXISTS card_groups (
@@ -270,7 +303,8 @@ export class Store {
   // ---- review cards ----
 
   /** Adds a card unless this chat already has one with the same question. Returns true if added. */
-  addCard(c: ReviewCard & { sessionId: string; state: string; due: number; createdAt: number }): boolean {
+  /** sessionId is null for an idea that didn't come from a chat. */
+  addCard(c: ReviewCard & { sessionId: string | null; state: string; due: number; createdAt: number }): boolean {
     const r = this.db
       .prepare(
         `INSERT INTO cards (id, session_id, topic, front, back, state, due, created_at)
@@ -434,6 +468,32 @@ export class Store {
 
   deleteGroup(id: string): void {
     this.db.prepare("DELETE FROM card_groups WHERE id = ?").run(id);
+  }
+
+  waitProjects(): WaitProject[] {
+    const rows = this.db.prepare("SELECT path, name, allowed FROM wait_projects ORDER BY added_at").all() as { path: string; name: string; allowed: number }[];
+    return rows.map((r) => ({ path: r.path, name: r.name, on: r.allowed === 1 }));
+  }
+
+  saveWaitProject(p: WaitProject): void {
+    this.db
+      .prepare("INSERT INTO wait_projects (path, name, allowed, added_at) VALUES (?, ?, ?, ?) ON CONFLICT(path) DO UPDATE SET allowed = excluded.allowed")
+      .run(p.path, p.name, p.on ? 1 : 0, Date.now());
+  }
+
+  saveWaitQuestion(q: SavedWaitQuestion): void {
+    this.db
+      .prepare(
+        `INSERT INTO wait_questions (id, path, at, question, needs, idea, answers, outcome, after) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET answers = excluded.answers, outcome = excluded.outcome, after = excluded.after`,
+      )
+      .run(q.id, q.path, q.at, q.question, q.needs, q.idea, JSON.stringify(q.answers), q.outcome ?? null, q.after ?? null);
+  }
+
+  /** The latest questions asked in a project. */
+  waitAsked(path: string, limit: number): string[] {
+    const rows = this.db.prepare("SELECT question FROM wait_questions WHERE path = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(path, limit) as { question: string }[];
+    return rows.map((r) => r.question);
   }
 
   userMessageCount(sessionId: string): number {

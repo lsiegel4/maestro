@@ -4,13 +4,13 @@
 
 import { randomUUID } from "node:crypto";
 import type { ServerMsg } from "../shared/protocol.js";
-import { OUTCOME_RATING, type ReviewCard, type ReviewOutcome, type ReviewRating, type Situation } from "../shared/review.js";
+import { OUTCOME_RATING, type ReviewCard, type ReviewOutcome, type ReviewRating, type Situation, type TalkTurn } from "../shared/review.js";
 import type { Store } from "./db.js";
 import type { LookBack } from "./look-back.js";
 import type { ClaudeProcess, ExitInfo } from "./providers/claude-process.js";
 import { describeFailure, type FailureInfo, type StreamEvent } from "./providers/claude-stream.js";
 import { gradeCard } from "./review.js";
-import { markRequest, parseMark, parseSituations, REVIEW_SYSTEM_PROMPT, writeRequest } from "./review-prompt.js";
+import { markRequest, parseMark, parseSituations, REVIEW_SYSTEM_PROMPT, talkRequest, writeRequest } from "./review-prompt.js";
 
 const IDLE_MS = 5 * 60_000;
 /** Claude has gone quiet: give up on this request. */
@@ -45,6 +45,8 @@ interface Request {
 
 export class ReviewTutor {
   private live = new Map<string, Live>();
+  /** Ideas missed in this sitting, which the student can talk through. */
+  private missed = new Map<string, { q: Live; turns: TalkTurn[] }>();
   /** Cards being written for or marked right now, so a repeated click does nothing. */
   private busy = new Set<string>();
   private proc?: ClaudeProcess;
@@ -147,9 +149,29 @@ export class ReviewTutor {
     const outcome: ReviewOutcome = !mark.got ? "missed" : !last ? "got" : q.answers[0] ? "nudged" : "forgot";
     this.save(q, practice, outcome);
     this.live.delete(cardId);
+    if (outcome === "missed") this.missed.set(cardId, { q, turns: [] });
     const due = practice ? undefined : this.schedule(cardId, OUTCOME_RATING[outcome]);
     const then = q.back && { answer: q.back.answer, got: q.back.outcome === "got" };
     this.send({ t: "review.result", cardId, outcome, say: mark.say, due, then });
+  }
+
+  /** Talks a missed idea through: the student's words, or nothing to have the tutor open. */
+  async talk(cardId: string, text?: string): Promise<void> {
+    if (this.busy.has(cardId)) return;
+    const m = this.missed.get(cardId);
+    if (!m) return this.send({ t: "review.failed", cardId, message: "Maestro restarted, so this one can't be talked through any more. It comes back in a later review." });
+    const said = text?.trim();
+    this.busy.add(cardId);
+    try {
+      const mark = parseMark(await this.ask(talkRequest(m.q, m.turns, said)));
+      if (!mark) throw new Error(UNCLEAR);
+      m.turns.push({ said, reply: mark.say });
+      this.send({ t: "review.reply", cardId, say: mark.say, got: mark.got && said !== undefined });
+    } catch (err) {
+      this.send({ t: "review.failed", cardId, message: (err as Error).message });
+    } finally {
+      this.busy.delete(cardId);
+    }
   }
 
   private schedule(cardId: string, rating: ReviewRating): number | undefined {
@@ -167,6 +189,7 @@ export class ReviewTutor {
   /** The card's wording changed: a question already written for it is out of date. */
   forget(cardId: string): void {
     this.live.delete(cardId);
+    this.missed.delete(cardId);
   }
 
   /** The sitting is over: questions nobody answered are kept for the next one. */

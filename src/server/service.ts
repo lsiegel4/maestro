@@ -19,6 +19,10 @@ import {
 import { Store, toSummary, type SessionRow } from "./db.js";
 import type { LearningPref } from "../shared/prefs.js";
 import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
+import { Waiting } from "./waiting.js";
+import { installPlugin, pluginInstalled, removePlugin } from "./claude-plugin.js";
+import type { HookEvent } from "./hook.js";
+import type { WaitState } from "../shared/waiting.js";
 import { newCardState } from "./review.js";
 import { ReviewTutor } from "./review-tutor.js";
 import { pickLookBack } from "./look-back.js";
@@ -113,6 +117,10 @@ export class MaestroService {
   private systemPrompt: string;
   private voice: VoiceHub;
   private reviews: ReviewTutor;
+  private waiting: Waiting;
+  /** Maestro's plugin in the student's Claude Code. */
+  private plugin: Pick<WaitState, "connected" | "connecting" | "problem"> = { connected: null, connecting: false };
+  private unplugged = false;
   /** Where Claude Code reaches the picture tool ("http://127.0.0.1:4317/mcp/"), once the server listens. */
   toolBase?: string;
   /** Each tutor process's secret key for the tool, and the chat it works for (null: a spare). */
@@ -123,7 +131,8 @@ export class MaestroService {
     this.log = opts.log ?? ((l) => console.log(l));
     this.systemPrompt = opts.systemPrompt ?? TUTOR_SYSTEM_PROMPT;
     this.voice = new VoiceHub(speechEngine, this.log);
-    this.reviews = new ReviewTutor(this.store, (o) => this.startReviewProcess(o), this.opts.broadcast, this.log);
+    this.reviews = new ReviewTutor(this.store, (o) => this.startSideProcess(o), this.opts.broadcast, this.log);
+    this.waiting = new Waiting(this.store, (o) => this.startSideProcess(o), () => this.waitChanged(), this.log);
     this.sweeper = setInterval(() => this.sweepIdle(), 60_000);
     this.sweeper.unref();
     void this.detect();
@@ -189,6 +198,7 @@ export class MaestroService {
         reply({ t: "providers", providers: await this.providers() });
         reply({ t: "sessions", sessions: this.summaries() });
         reply(this.reviewStatus());
+        reply({ t: "wait.state", wait: this.waitState() });
         void this.ensureSpare();
         return;
       case "providers.refresh":
@@ -245,8 +255,28 @@ export class MaestroService {
       case "review.answer":
         await this.reviews.answer(msg.cardId, msg.text, msg.practice);
         return this.opts.broadcast(this.reviewStatus());
+      case "review.talk":
+        return this.reviews.talk(msg.cardId, msg.text);
       case "review.end":
         return this.reviews.end();
+      case "wait.open":
+        reply({ t: "wait.state", wait: this.waitState() });
+        return this.checkPlugin();
+      case "wait.connect":
+        return this.connectPlugin(msg.on);
+      case "wait.project":
+        return this.waiting.setProject(msg.path, msg.on);
+      case "wait.answer":
+        return this.waiting.answer(msg.id, msg.text);
+      case "wait.hold":
+        return this.waiting.hold(msg.id);
+      case "wait.stop":
+        return this.waiting.stop(msg.id);
+      case "wait.skip":
+        return this.waiting.skip(msg.id);
+      case "wait.keep":
+        this.waiting.keep(msg.id);
+        return this.cardsChanged();
       case "cards.list":
         return reply(this.cardsList());
       case "card.edit":
@@ -395,6 +425,54 @@ export class MaestroService {
     return { t: "cards.list", cards: this.store.allCards(), paused: this.store.pausedTopics(), mastered: this.store.masteredTopics(), groups: this.store.groups() };
   }
 
+  // ---- questions while Claude Code works ----
+
+  onHook(ev: HookEvent): void {
+    // Claude Code windows that were open when the student disconnected still have the plugin.
+    if (this.unplugged) return;
+    this.plugin = { ...this.plugin, connected: true };
+    this.waiting.onHook(ev);
+  }
+
+  private waitState(): WaitState {
+    return { ...this.plugin, ...this.waiting.state() };
+  }
+
+  private waitChanged(): void {
+    this.opts.broadcast({ t: "wait.state", wait: this.waitState() });
+  }
+
+  private async checkPlugin(): Promise<void> {
+    const { bin, env } = await this.detect();
+    if (!bin || this.plugin.connecting) return;
+    try {
+      const installed = await pluginInstalled({ bin, env });
+      if (this.plugin.connecting) return;
+      // Hearing from the plugin counts for more than the list (it can be loaded for one session only).
+      this.plugin = { ...this.plugin, connected: installed || !!this.plugin.connected };
+    } catch (err) {
+      this.log(`[waiting] couldn't list Claude Code's plugins: ${(err as Error).message}`);
+      this.plugin = { ...this.plugin, connected: this.plugin.connected ?? false };
+    }
+    this.waitChanged();
+  }
+
+  private async connectPlugin(on: boolean): Promise<void> {
+    const { bin, env } = await this.detect();
+    if (!bin || this.plugin.connecting) return;
+    this.plugin = { ...this.plugin, connecting: true, problem: undefined };
+    this.waitChanged();
+    let problem: string | undefined;
+    try {
+      await (on ? installPlugin : removePlugin)({ bin, env });
+    } catch (err) {
+      problem = `Claude Code said: ${(err as Error).message}`;
+    }
+    if (!problem) this.unplugged = !on;
+    this.plugin = { connected: problem ? !on : on, connecting: false, problem };
+    this.waitChanged();
+  }
+
   /** Every tab sees the change; the warm-up counts may have moved too. */
   private cardsChanged(): void {
     this.opts.broadcast(this.cardsList());
@@ -505,8 +583,9 @@ export class MaestroService {
     this.spare = { proc, claudeSessionId, owner };
   }
 
-  /** A process for a review sitting: no tools, its own instructions. */
-  private async startReviewProcess(o: Pick<ClaudeProcessOptions, "systemPrompt" | "onEvent" | "onExit">): Promise<ClaudeProcess> {
+  /** A process outside any chat, with its own instructions: for reviews and for questions while Claude
+   *  Code works. It has no tools, or may only read `readDirs`. */
+  private async startSideProcess(o: Pick<ClaudeProcessOptions, "systemPrompt" | "readDirs" | "onEvent" | "onExit">): Promise<ClaudeProcess> {
     let det = await this.detect();
     if (!det.bin || !det.status.loggedIn) det = await this.detect(true);
     if (!det.bin || !det.status.loggedIn) throw new Error(det.bin ? NOT_LOGGED_IN_MESSAGE : (det.status.problem ?? INSTALL_HINT));
@@ -852,6 +931,7 @@ export class MaestroService {
     this.signIn?.cancel();
     this.voice.shutdown();
     void this.reviews.end();
+    this.waiting.end();
     const procs = [...this.runtimes.values(), { proc: this.spare?.proc }].map((rt) => rt.proc).filter((p): p is ClaudeProcess => !!p?.alive);
     await Promise.race([Promise.all(procs.map((p) => p.kill())), new Promise((r) => setTimeout(r, 4000))]);
   }

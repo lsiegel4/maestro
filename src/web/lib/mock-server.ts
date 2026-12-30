@@ -8,6 +8,7 @@
 import type { ChatMessage, ClientMsg, ProviderStatus, ServerMsg, SessionSummary } from "../../shared/protocol";
 import { MODEL_OPTIONS } from "../../shared/protocol";
 import { topicKey, type CardGroup, type ReviewCard, type Situation } from "../../shared/review";
+import type { WaitState } from "../../shared/waiting";
 import { setSocketFactory, type SocketLike } from "./socket";
 
 const REPLIES = [
@@ -106,6 +107,14 @@ function provider(mode: string, fixed: boolean): ProviderStatus {
   return { ...base, installed: true, loggedIn: false, version: "2.4.1", problem: "Or sign in from a terminal: run `claude auth login`, then press Check again." };
 }
 
+const MOCK_AFTER = "Claude says only the newest link works and it expires after an hour. That’s the rule you described.";
+/** Smaller steps, then an everyday case. */
+const MOCK_REPLIES = [
+  "The newest one works, yes. Say someone else gets into their old email. What does the first link let that person do?",
+  "Take just that person, with the first link in front of them. What happens when they click it?",
+  "Leave the shop for a moment. You lose your house key and have a new lock put in. Why change the lock, and not only cut a new key?",
+];
+
 class MockSocket implements SocketLike {
   readyState = 0;
   onopen: SocketLike["onopen"] = null;
@@ -135,6 +144,13 @@ class MockSocket implements SocketLike {
     { id: "k3", topic: "Spanish preterite vs. imperfect", front: "“Cuando era niño, ___ (jugar) al fútbol.” Which tense, and why?", back: "Imperfect (jugaba): a habit in the past, with no clear start or end." },
   ];
   private tried = new Set<string>();
+  private wait: WaitState = { connected: false, connecting: false, projects: [] };
+  private setWait(patch: Partial<WaitState>, after = 0): void {
+    setTimeout(() => {
+      this.wait = { ...this.wait, ...patch };
+      this.emit({ t: "wait.state", wait: this.wait });
+    }, after);
+  }
   private deck = { cards: [] as ReviewCard[], paused: [] as string[], mastered: {} as Record<string, number>, groups: [] as CardGroup[] };
   private cardsList(): ServerMsg {
     if (!this.deck.cards.length) this.deck.cards = this.cards.slice();
@@ -202,7 +218,59 @@ class MockSocket implements SocketLike {
         }, 1200);
         return;
       }
+      case "review.talk": {
+        const { cardId, text } = msg;
+        const got = (text ?? "").trim().split(/\s+/).length >= 6;
+        const say = got ? "You saw that nothing ever comes back to the first one." : text === undefined ? "You had the first one waiting, and that holds. What exactly is it waiting for?" : "Set this aside for a moment. You ask a friend, who asks a friend, and so on, and nobody ever knows. What do you hear back?";
+        setTimeout(() => this.emit({ t: "review.reply", cardId, say, got }), 1200);
+        return;
+      }
       case "review.end":
+        return;
+      case "wait.open":
+        return this.setWait({});
+      case "wait.connect":
+        // Connecting is followed by a task in a new project; saying yes to it brings a question.
+        this.setWait({ connecting: true });
+        return this.setWait({ connected: msg.on, connecting: false, ask: msg.on ? { path: "/Users/you/code/shop-app", name: "shop-app", on: false } : undefined, question: undefined, working: undefined }, 900);
+      case "wait.project": {
+        const project = { path: msg.path, name: "shop-app", on: msg.on };
+        this.setWait({ projects: [project], ask: undefined, question: undefined, working: msg.on ? { project, phase: "writing" } : undefined });
+        if (!msg.on) return;
+        const text = "A customer asks for a password reset link. It’s slow, so they ask again, and now both emails arrive. Which link should still work, and why?";
+        this.setWait({ working: undefined, question: { id: "w1", project: "shop-app", text, turns: [], done: false } }, 2000);
+        setTimeout(() => {
+          const q = this.wait.question;
+          if (q) this.setWait({ question: { ...q, done: true, after: q.result && MOCK_AFTER } });
+        }, 14_000);
+        return;
+      }
+      case "wait.answer": {
+        const q = this.wait.question!;
+        this.setWait({ question: { ...q, sent: msg.text } });
+        setTimeout(() => {
+          const now = this.wait.question!;
+          const got = msg.text.trim().split(/\s+/).length >= 6;
+          if (now.result) return;
+          const reply = got ? "You saw that every link left working is a spare key." : MOCK_REPLIES[Math.min(now.turns.length, MOCK_REPLIES.length - 1)]!;
+          const next = { ...now, sent: undefined, turns: [...now.turns, { said: msg.text, reply }] };
+          if (!got) return this.setWait({ question: next });
+          const result = { outcome: now.turns.length ? ("nudged" as const) : ("got" as const), idea: "When you replace a key, stop the old one from working.", kept: false };
+          this.setWait({ question: { ...next, result, after: now.done ? MOCK_AFTER : undefined } });
+        }, 1200);
+        return;
+      }
+      case "wait.keep": {
+        const q = this.wait.question!;
+        return this.setWait({ question: { ...q, result: { ...q.result!, kept: true } } });
+      }
+      case "wait.stop": {
+        const q = this.wait.question!;
+        return this.setWait({ question: { ...q, sent: undefined, result: { outcome: "stopped", kept: false }, after: q.done ? MOCK_AFTER : undefined } });
+      }
+      case "wait.skip":
+        return this.setWait({ question: undefined });
+      case "wait.hold":
         return;
       case "cards.list":
         return this.emit(this.cardsList());

@@ -1,0 +1,65 @@
+{
+  "description": "Sends each event to Maestro on this computer, and nowhere else. Does nothing when Maestro isn't running.",
+  "hooks": {
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -m 5 -X POST -H \"Content-Type: application/json\" --data-binary @- \"http://127.0.0.1:${MAESTRO_PORT:-4317}/claude-code\" >/dev/null 2>&1 || true",
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -m 5 -X POST -H \"Content-Type: application/json\" --data-binary @- \"http://127.0.0.1:${MAESTRO_PORT:-4317}/claude-code\" >/dev/null 2>&1 || true",
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -m 5 -X POST -H \"Content-Type: application/json\" --data-binary @- \"http://127.0.0.1:${MAESTRO_PORT:-4317}/claude-code\" >/dev/null 2>&1 || true",
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "Interrupt": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -m 5 -X POST -H \"Content-Type: application/json\" --data-binary @- \"http://127.0.0.1:${MAESTRO_PORT:-4317}/claude-code\" >/dev/null 2>&1 || true",
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "curl -s -m 5 -X POST -H \"Content-Type: application/json\" --data-binary @- \"http://127.0.0.1:${MAESTRO_PORT:-4317}/claude-code\" >/dev/null 2>&1 || true",
+            "async": true,
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

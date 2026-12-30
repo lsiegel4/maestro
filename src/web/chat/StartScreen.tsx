@@ -3,7 +3,8 @@
 import { useEffect, useRef } from "react";
 import { REVIEW_BATCH } from "../../shared/review";
 import type { Suggestion } from "../lib/suggest";
-import { checkReview, createSession, startReview, updateSettings } from "../store/actions";
+import { checkReview, createSession, openWait, startReview, updateSettings } from "../store/actions";
+import { waitNeedsYou } from "../store/derive";
 import { useStore } from "../store/store";
 import { AttachMenu, AttachmentTray, useAttachments } from "./Attachments";
 import { composerBridge } from "./composer-bridge";
@@ -122,9 +123,26 @@ function StartForm() {
             </button>
           ))}
         </div>
+        <WaitCue disabled={!connected} />
         <ReviewCue disabled={!connected} />
       </div>
     </main>
+  );
+}
+
+/** Claude Code is working on the student's project, and there is a question about it. */
+function WaitCue({ disabled }: { disabled: boolean }) {
+  const wait = useStore((s) => s.wait);
+  if (!wait || !waitNeedsYou(wait)) return null;
+  const { question, ask } = wait;
+  return (
+    <button type="button" className="review-cue" disabled={disabled} onClick={openWait}>
+      <span>
+        <span className="review-cue-title">{question && !question.result ? `A question about ${question.project}` : `Claude Code is working in ${ask!.name}`}</span>
+        <span className="review-cue-meta">{question && !question.result ? "While Claude Code works on it" : "Want a question while you wait?"}</span>
+      </span>
+      <span aria-hidden="true">→</span>
+    </button>
   );
 }
 

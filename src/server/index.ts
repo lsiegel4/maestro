@@ -11,6 +11,7 @@ import { Store } from "./db.js";
 import { createStaticHandler, defaultWebRoot } from "./http.js";
 import { isAllowedHost, isAllowedOrigin } from "./security.js";
 import { clearStaging } from "./materials.js";
+import { createHookHandler, HOOK_PATH } from "./hook.js";
 import { createToolHandler, TOOL_PATH } from "./pictures.js";
 import { MaestroService } from "./service.js";
 import { parseClientMsg } from "./validate.js";
@@ -44,9 +45,11 @@ export async function startServer(opts: StartOptions = {}): Promise<RunningServe
 
   const serveStatic = createStaticHandler(opts.webRoot ?? defaultWebRoot());
   const serveTool = createToolHandler((key, article) => service.lookUpPicture(key, article), (key) => service.knowsToolKey(key));
+  const serveHook = createHookHandler((ev) => service.onHook(ev));
   const server = createServer((req, res) => {
-    if (!req.url?.startsWith(TOOL_PATH)) return serveStatic(req, res);
-    serveTool(req, res).catch(() => res.destroy());
+    const serve = req.url === HOOK_PATH ? serveHook : req.url?.startsWith(TOOL_PATH) ? serveTool : undefined;
+    if (!serve) return serveStatic(req, res);
+    serve(req, res).catch(() => res.destroy());
   });
   const wss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   let port = opts.port ?? serverPort();

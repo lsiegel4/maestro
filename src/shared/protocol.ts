@@ -3,6 +3,7 @@
 
 import type { LearningPref } from "./prefs.js";
 import type { CardGroup, CardInfo, ReviewCard, ReviewOutcome, Situation } from "./review.js";
+import type { WaitState } from "./waiting.js";
 
 export type ProviderId = "claude-code";
 export type ModelId = "haiku" | "sonnet" | "opus";
@@ -153,8 +154,26 @@ export type ClientMsg =
   /** The student's answer to an idea's situation; empty text is "I don't remember". Answered with
    *  review.nudge (one more try), review.result or review.failed. practice: the schedule stays put. */
   | { t: "review.answer"; cardId: string; text: string; practice: boolean }
+  /** Talk a missed idea through, for as long as the student likes. Without text the tutor opens; "" is
+   *  "I'm not sure" (answered with review.reply or review.failed). Never moves the schedule. */
+  | { t: "review.talk"; cardId: string; text?: string }
   /** The student left the review. */
   | { t: "review.end" }
+  /** Questions while Claude Code works: ask for wait.state (then sent to every tab on each change). */
+  | { t: "wait.open" }
+  /** Add Maestro's plugin to the student's Claude Code, or take it out. */
+  | { t: "wait.connect"; on: boolean }
+  /** Whether Maestro may ask about this project. */
+  | { t: "wait.project"; path: string; on: boolean }
+  /** Empty text is "I'm not sure". */
+  | { t: "wait.answer"; id: string; text: string }
+  /** The student started typing: keep this question even if a new task begins. */
+  | { t: "wait.hold"; id: string }
+  /** Leave the talk here; the question stays up until wait.skip takes it away. */
+  | { t: "wait.stop"; id: string }
+  | { t: "wait.skip"; id: string }
+  /** Bring this question's idea back in reviews. */
+  | { t: "wait.keep"; id: string }
   /** Ask for every card, paused topics and saved groups (answered with cards.list). */
   | { t: "cards.list" }
   /** Fix a card's wording; its place in the review schedule stays. */
@@ -194,6 +213,9 @@ export type ServerMsg =
   | { t: "review.result"; cardId: string; outcome: ReviewOutcome; say: string; due?: number; then?: { answer: string; got: boolean } }
   /** The tutor couldn't write this idea's situation or judge its answer. */
   | { t: "review.failed"; cardId: string; message: string }
+  /** got: they worked it out, and the talk is over. */
+  | { t: "review.reply"; cardId: string; say: string; got: boolean }
+  | { t: "wait.state"; wait: WaitState }
   /** Every card, oldest first; paused topics (as topicKey); when topics were mastered (topicKey to ms); saved
    *  groups. Sent to every tab after a change. */
   | { t: "cards.list"; cards: CardInfo[]; paused: string[]; mastered: Record<string, number>; groups: CardGroup[] }

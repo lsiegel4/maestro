@@ -2,16 +2,19 @@ import { memo, useEffect, useRef, useState } from "react";
 import { LEARNING_PREFS } from "../../shared/prefs";
 import type { SessionSummary } from "../../shared/protocol";
 import { relativeTime } from "../lib/time";
-import { deleteSession, newChat, openCards, openSession, toggleMore } from "../store/actions";
+import { deleteSession, newChat, openCards, openSession, openWait, toggleMore } from "../store/actions";
 import { useStore } from "../store/store";
+import { waitNeedsYou } from "../store/derive";
 import { useNow } from "./hooks";
-import { CardsIcon, CheckIcon, PlusIcon, TrashIcon } from "./icons";
+import { CardsIcon, CheckIcon, PlusIcon, TrashIcon, WaitIcon } from "./icons";
 
 export function ChatsRail({ onNavigate }: { onNavigate(): void }) {
   const sessions = useStore((s) => s.sessions);
   const loaded = useStore((s) => s.sessionsLoaded);
   const currentId = useStore((s) => s.currentId);
   const cardsOpen = useStore((s) => s.cardsOpen);
+  const waitOpen = useStore((s) => s.waitOpen);
+  const waitReady = useStore((s) => waitNeedsYou(s.wait));
   const now = useNow(60_000);
 
   return (
@@ -39,6 +42,18 @@ export function ChatsRail({ onNavigate }: { onNavigate(): void }) {
         }}
       >
         <CardsIcon /> Cards
+      </button>
+      <button
+        type="button"
+        className="rail-cards"
+        aria-current={waitOpen ? "page" : undefined}
+        onClick={() => {
+          openWait();
+          onNavigate();
+        }}
+      >
+        <WaitIcon /> While you wait
+        {waitReady && !waitOpen && <span className="rail-dot" role="img" aria-label="A question is ready" />}
       </button>
       {loaded && sessions.length === 0 ? (
         <p className="rail-empty">Your chats will show up here.</p>

@@ -143,6 +143,33 @@ describe("ReviewTutor", () => {
     expect(last()).toMatchObject({ t: "review.failed", cardId: "a" });
   });
 
+  it("talks a missed idea through for as long as it takes, and leaves the schedule alone", async () => {
+    replies = [situation(1, "One?"), mark("not", "Look here?"), mark("not", "Still open.")];
+    await tutor.prepare(["a"], false);
+    await tutor.answer("a", "no", false);
+    await tutor.answer("a", "no again", false);
+    const due = dueOf("a");
+    // The tutor opens, whatever it marks.
+    replies = [mark("got", "Smaller?"), mark("not", "Like a bakery?"), "gibberish", mark("got", "You saw x.")];
+    await tutor.talk("a");
+    expect(asked.at(-1)).toMatch(/"""no""" then """no again"""\nOpen the talk\.$/);
+    expect(last()).toEqual({ t: "review.reply", cardId: "a", say: "Smaller?", got: false });
+    await tutor.talk("a", "");
+    expect(asked.at(-1)).toMatch(/you said: Smaller\?\nthey just said: I'm not sure\.$/);
+    await tutor.talk("a", "because x");
+    expect(last()).toMatchObject({ t: "review.failed" });
+    await tutor.talk("a", "because x");
+    expect(asked.at(-1)).toMatch(/they said: I'm not sure\.\nyou said: Like a bakery\?\nthey just said: because x$/);
+    expect(last()).toEqual({ t: "review.reply", cardId: "a", say: "You saw x.", got: true });
+    expect(dueOf("a")).toBe(due);
+  });
+
+  it("only talks through what was missed", async () => {
+    await tutor.talk("a", "hello");
+    expect(last()).toMatchObject({ t: "review.failed", cardId: "a" });
+    expect(asked).toEqual([]);
+  });
+
   describe("look-backs", () => {
     const back = { cardId: "a", at: Date.now() - 30 * DAY, situation: { text: "First?" }, answer: "yes?", outcome: "missed" as const, day: 30 };
 

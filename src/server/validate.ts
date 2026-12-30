@@ -123,9 +123,29 @@ export function parseClientMsg(raw: string): Result {
     case "review.prepare":
       if (!Array.isArray(v.cardIds) || !v.cardIds.length || v.cardIds.length > REVIEW_BATCH || !v.cardIds.every(id) || typeof v.practice !== "boolean") return bad;
       return { ok: true, msg: { t: v.t, cardIds: [...new Set(v.cardIds)], practice: v.practice } };
+    case "review.talk":
+      if (!id(v.cardId) || (v.text !== undefined && !str(v.text, MAX_ANSWER))) return bad;
+      return { ok: true, msg: { t: v.t, cardId: v.cardId, text: v.text } };
     case "review.answer":
       if (!id(v.cardId) || !str(v.text, MAX_ANSWER) || typeof v.practice !== "boolean") return bad;
       return { ok: true, msg: { t: v.t, cardId: v.cardId, text: v.text, practice: v.practice } };
+    case "wait.open":
+      return { ok: true, msg: { t: v.t } };
+    case "wait.connect":
+      if (typeof v.on !== "boolean") return bad;
+      return { ok: true, msg: { t: v.t, on: v.on } };
+    case "wait.project":
+      if (!filled(v.path, MAX_PATH) || typeof v.on !== "boolean") return bad;
+      return { ok: true, msg: { t: v.t, path: v.path, on: v.on } };
+    case "wait.answer":
+      if (!id(v.id) || !str(v.text, MAX_ANSWER)) return bad;
+      return { ok: true, msg: { t: v.t, id: v.id, text: v.text } };
+    case "wait.hold":
+    case "wait.stop":
+    case "wait.skip":
+    case "wait.keep":
+      if (!id(v.id)) return bad;
+      return { ok: true, msg: { t: v.t, id: v.id } };
     case "cards.list":
       return { ok: true, msg: { t: v.t } };
     case "card.edit":

@@ -1,0 +1,14 @@
+{
+  "name": "maestro",
+  "description": "Maestro's connection to Claude Code.",
+  "owner": {
+    "name": "Maestro"
+  },
+  "plugins": [
+    {
+      "name": "maestro",
+      "source": "./",
+      "description": "A question from Maestro while Claude Code works."
+    }
+  ]
+}

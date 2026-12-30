@@ -142,6 +142,7 @@ export function openSession(id: string): void {
   if (s.currentId === id && !s.loading) return;
   useStore.setState({
     cardsOpen: false,
+    waitOpen: false,
     practice: null,
     currentId: id,
     creating: null,
@@ -160,6 +161,7 @@ export function openSession(id: string): void {
 export function newChat(): void {
   useStore.setState({
     cardsOpen: false,
+    waitOpen: false,
     practice: null,
     currentId: null,
     creating: null,
@@ -385,6 +387,15 @@ export function answerIdea(cardId: string, text: string, practice: boolean): voi
   });
 }
 
+/** Talk a missed idea through; without text, the tutor opens. "" is "I'm not sure". */
+export function talkIdea(cardId: string, text?: string): void {
+  if (!send({ t: "review.talk", cardId, text })) return;
+  useStore.setState((s) => {
+    const a = s.asks[cardId];
+    return a ? { asks: { ...s.asks, [cardId]: { ...a, sent: text, waiting: true, failed: undefined } } } : {};
+  });
+}
+
 /** A reply that was on its way can't arrive on a lost connection: offer to try again. */
 function loseReviewReplies(): void {
   const { asks } = useStore.getState();
@@ -412,6 +423,21 @@ export function openCards(): void {
   useStore.setState({ cardsOpen: true, reviewCards: null });
   send({ t: "cards.list" });
 }
+
+/** The "While you wait" screen: questions about what Claude Code is working on. */
+export function openWait(): void {
+  newChat();
+  useStore.setState({ waitOpen: true, reviewCards: null });
+  send({ t: "wait.open" });
+}
+
+export const connectClaudeCode = (on: boolean): boolean => send({ t: "wait.connect", on });
+export const askAboutProject = (path: string, on: boolean): boolean => send({ t: "wait.project", path, on });
+export const answerWait = (id: string, text: string): boolean => send({ t: "wait.answer", id, text });
+export const holdWait = (id: string): boolean => connection.send({ t: "wait.hold", id });
+export const stopWait = (id: string): boolean => send({ t: "wait.stop", id });
+export const skipWait = (id: string): boolean => send({ t: "wait.skip", id });
+export const keepWaitIdea = (id: string): boolean => send({ t: "wait.keep", id });
 
 type Deck = NonNullable<ReturnType<typeof useStore.getState>["deck"]>;
 
