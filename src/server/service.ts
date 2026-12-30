@@ -3,7 +3,7 @@
 import { randomUUID } from "node:crypto";
 import { parseSegments, plainText } from "../shared/blocks.js";
 import { selectVerdicts } from "../shared/mastery.js";
-import { parseRememberCards, REVIEW_BATCH } from "../shared/review.js";
+import { parseRememberCards, REVIEW_BATCH, type ReviewCard } from "../shared/review.js";
 import {
   DEFAULT_EFFORT,
   DEFAULT_MODEL,
@@ -21,6 +21,7 @@ import type { LearningPref } from "../shared/prefs.js";
 import { preferenceNote, TUTOR_SYSTEM_PROMPT } from "./tutor-prompt.js";
 import { newCardState } from "./review.js";
 import { ReviewTutor } from "./review-tutor.js";
+import { pickLookBack } from "./look-back.js";
 import { collectHistory, historyNote } from "./history.js";
 import { photoNote } from "../shared/photos.js";
 import { findPicture, PICTURE_TOOL } from "./pictures.js";
@@ -238,9 +239,9 @@ export class MaestroService {
       case "review.check":
         return reply(this.reviewStatus());
       case "review.start":
-        return reply({ t: "review.cards", cards: this.store.dueCards(Date.now(), REVIEW_BATCH) });
+        return reply({ t: "review.cards", cards: this.nextSitting() });
       case "review.prepare":
-        return this.reviews.prepare(msg.cardIds);
+        return this.reviews.prepare(msg.cardIds, msg.practice);
       case "review.answer":
         await this.reviews.answer(msg.cardId, msg.text, msg.practice);
         return this.opts.broadcast(this.reviewStatus());
@@ -372,7 +373,22 @@ export class MaestroService {
   }
 
   private reviewStatus(): ServerMsg {
-    return { t: "review.status", ...this.store.reviewCounts(Date.now()) };
+    const now = Date.now();
+    const counts = this.store.reviewCounts(now);
+    const back = pickLookBack(this.store.firstReviews(), now);
+    // A look-back may come before the idea itself is due.
+    if (back && !this.store.isDue(back.cardId, now)) counts.due++;
+    return { t: "review.status", ...counts, lookBack: !!back };
+  }
+
+  /** The next few ideas to review; a look-back takes the last spot. */
+  private nextSitting(): ReviewCard[] {
+    const now = Date.now();
+    const back = pickLookBack(this.store.firstReviews(), now);
+    this.reviews.setLookBack(back);
+    const due = this.store.dueCards(now, REVIEW_BATCH);
+    const card = back && this.store.reviewCard(back.cardId);
+    return card ? [...due.filter((c) => c.id !== card.id).slice(0, REVIEW_BATCH - 1), card] : due;
   }
 
   private cardsList(): ServerMsg {

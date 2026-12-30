@@ -142,7 +142,7 @@ class MockSocket implements SocketLike {
     return { t: "cards.list", cards: this.deck.cards.map((c) => ({ ...c, due, forgot: c.id === "k2" })), paused: this.deck.paused, mastered: this.deck.mastered, groups: this.deck.groups };
   }
   private reviewStatus(): ServerMsg {
-    return { t: "review.status", due: this.cards.length, total: 3, nextDue: this.cards.length ? null : Date.now() + 86_400_000 };
+    return { t: "review.status", due: this.cards.length, total: 3, nextDue: this.cards.length ? null : Date.now() + 86_400_000, lookBack: this.cards.some((c) => c.id === "k3") };
   }
 
   constructor(private mode: string) {
@@ -180,7 +180,9 @@ class MockSocket implements SocketLike {
       case "review.prepare":
         msg.cardIds.forEach((cardId, i) => {
           this.tried.delete(cardId);
-          setTimeout(() => this.emit({ t: "review.situation", cardId, situation: SITUATIONS[cardId] ?? SITUATIONS.k1! }), 900 * (i + 1));
+          // The Spanish one is a look-back at an answer from a month ago.
+          const lookBack = cardId === "k3" && !msg.practice ? { day: 30, at: now - 30 * 86_400_000 } : undefined;
+          setTimeout(() => this.emit({ t: "review.situation", cardId, situation: SITUATIONS[cardId] ?? SITUATIONS.k1!, lookBack }), 900 * (i + 1));
         });
         return;
       case "review.answer": {
@@ -194,7 +196,8 @@ class MockSocket implements SocketLike {
           if (!msg.practice) this.cards = this.cards.filter((c) => c.id !== cardId);
           const outcome = !got ? "missed" : again ? "nudged" : "got";
           const say = got ? "You saw that nothing ever comes back to the first one." : "Your answer leaves open what the first one is waiting for.";
-          this.emit({ t: "review.result", cardId, outcome, say, due: msg.practice ? undefined : Date.now() + (got && !again ? 5 : 2) * 86_400_000 });
+          const then = cardId === "k3" && !msg.practice ? { answer: "fuimos sounds right to me? it already happened", got: false } : undefined;
+          this.emit({ t: "review.result", cardId, outcome, say, then, due: msg.practice ? undefined : Date.now() + (got && !again ? 5 : 2) * 86_400_000 });
           this.emit(this.reviewStatus());
         }, 1200);
         return;

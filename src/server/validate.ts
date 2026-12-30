@@ -121,8 +121,8 @@ export function parseClientMsg(raw: string): Result {
     case "review.end":
       return { ok: true, msg: { t: v.t } };
     case "review.prepare":
-      if (!Array.isArray(v.cardIds) || !v.cardIds.length || v.cardIds.length > REVIEW_BATCH || !v.cardIds.every(id)) return bad;
-      return { ok: true, msg: { t: v.t, cardIds: [...new Set(v.cardIds)] } };
+      if (!Array.isArray(v.cardIds) || !v.cardIds.length || v.cardIds.length > REVIEW_BATCH || !v.cardIds.every(id) || typeof v.practice !== "boolean") return bad;
+      return { ok: true, msg: { t: v.t, cardIds: [...new Set(v.cardIds)], practice: v.practice } };
     case "review.answer":
       if (!id(v.cardId) || !str(v.text, MAX_ANSWER) || typeof v.practice !== "boolean") return bad;
       return { ok: true, msg: { t: v.t, cardId: v.cardId, text: v.text, practice: v.practice } };

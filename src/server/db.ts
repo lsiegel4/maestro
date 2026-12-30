@@ -1,6 +1,7 @@
 // Local persistence with Node's built-in SQLite (WAL mode). One file at ~/.maestro/maestro.db.
 import { createRequire } from "node:module";
 import type { DatabaseSync as DatabaseSyncType } from "node:sqlite";
+import type { FirstReview } from "./look-back.js";
 import { topicKey, type CardGroup, type CardInfo, type ReviewCard, type ReviewOutcome, type Situation } from "../shared/review.js";
 import type { ChatMessage, Effort, MessageMeta, MessageStatus, ModelId, ProviderId, SessionSummary } from "../shared/protocol.js";
 
@@ -52,12 +53,16 @@ export interface ReviewRow {
   cardId: string;
   at: number;
   situation: Situation;
+  /** What a right answer must say. */
+  needs: string;
   /** Their tries, first one first; "" is "I don't remember". */
   answers: string[];
   nudge?: string;
   /** Unset when they left before finishing. */
   outcome?: ReviewOutcome;
   practice: boolean;
+  /** Set on a look-back: 7, 30 or 90. */
+  lookBack?: number;
 }
 
 /** Cards outlive the chat that made it: deleting the chat only clears session_id. */
@@ -109,7 +114,9 @@ CREATE TABLE IF NOT EXISTS reviews (
   answers TEXT NOT NULL,
   nudge TEXT,
   outcome TEXT,
-  practice INTEGER NOT NULL
+  practice INTEGER NOT NULL,
+  needs TEXT,
+  look_back INTEGER
 );
 CREATE INDEX IF NOT EXISTS reviews_by_card ON reviews(card_id, at);
 -- Topics the student is done with (topicKey): their cards stay but leave the warm-up review.
@@ -174,6 +181,9 @@ export class Store {
     // Added after v1: the student's latest review rating (1 = forgot), for the tutor's summary.
     const cardCols = this.db.prepare("PRAGMA table_info(cards)").all() as { name: string }[];
     if (!cardCols.some((c) => c.name === "last_rating")) this.db.exec("ALTER TABLE cards ADD COLUMN last_rating INTEGER");
+    // Added with look-backs: what a right answer needs, and which look-back a review was.
+    const reviewCols = this.db.prepare("PRAGMA table_info(reviews)").all() as { name: string }[];
+    if (!reviewCols.some((c) => c.name === "look_back")) this.db.exec("ALTER TABLE reviews ADD COLUMN needs TEXT; ALTER TABLE reviews ADD COLUMN look_back INTEGER;");
     // Before cards outlived their chat, deleting a chat deleted its cards (ON DELETE CASCADE).
     const keys = this.db.prepare("PRAGMA foreign_key_list(cards)").all() as { on_delete: string }[];
     if (keys.some((k) => k.on_delete === "CASCADE")) this.rebuildCards();
@@ -286,16 +296,47 @@ export class Store {
     if (!this.reviewCard(r.cardId)) return; // deleted in another tab meanwhile
     this.db
       .prepare(
-        `INSERT INTO reviews (id, card_id, at, situation, answers, nudge, outcome, practice) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        `INSERT INTO reviews (id, card_id, at, situation, answers, nudge, outcome, practice, needs, look_back) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
          ON CONFLICT(id) DO UPDATE SET answers = excluded.answers, nudge = excluded.nudge, outcome = excluded.outcome`,
       )
-      .run(r.id, r.cardId, r.at, JSON.stringify(r.situation), JSON.stringify(r.answers), r.nudge ?? null, r.outcome ?? null, r.practice ? 1 : 0);
+      .run(r.id, r.cardId, r.at, JSON.stringify(r.situation), JSON.stringify(r.answers), r.nudge ?? null, r.outcome ?? null, r.practice ? 1 : 0, r.needs, r.lookBack ?? null);
+  }
+
+  isDue(cardId: string, now: number): boolean {
+    return !!this.db.prepare("SELECT 1 FROM cards WHERE id = ? AND due <= ?").get(cardId, now);
   }
 
   /** What the student was asked about this card before, latest first. */
   usedSituations(cardId: string, limit: number): string[] {
-    const rows = this.db.prepare("SELECT situation FROM reviews WHERE card_id = ? ORDER BY at DESC, rowid DESC LIMIT ?").all(cardId, limit) as { situation: string }[];
+    const rows = this.db.prepare("SELECT situation FROM reviews WHERE card_id = ? AND look_back IS NULL ORDER BY at DESC, rowid DESC LIMIT ?").all(cardId, limit) as { situation: string }[];
     return rows.map((r) => (JSON.parse(r.situation) as Situation).text);
+  }
+
+  /** Each idea's first review (not practice), for look-backs. Paused topics are left out. */
+  firstReviews(): FirstReview[] {
+    const paused = this.pausedSet();
+    // SQLite takes the other columns from the row that has the smallest `at`.
+    const rows = this.db
+      .prepare(
+        `SELECT r.card_id, MIN(r.at) AS at, r.situation, r.needs, r.answers, r.outcome, c.topic,
+           (SELECT MAX(look_back) FROM reviews l WHERE l.card_id = r.card_id AND l.look_back IS NOT NULL AND l.outcome IS NOT NULL) AS last_day,
+           (SELECT MAX(at) FROM reviews l WHERE l.card_id = r.card_id AND l.look_back IS NOT NULL AND l.outcome IS NOT NULL) AS last_at
+         FROM reviews r JOIN cards c ON c.id = r.card_id
+         WHERE r.practice = 0 AND r.look_back IS NULL GROUP BY r.card_id`,
+      )
+      .all() as { card_id: string; at: number; situation: string; needs: string | null; answers: string; outcome: ReviewOutcome | null; topic: string; last_day: number | null; last_at: number | null }[];
+    return rows
+      .filter((r) => !paused.has(topicKey(r.topic)))
+      .map((r) => ({
+        cardId: r.card_id,
+        at: r.at,
+        situation: JSON.parse(r.situation) as Situation,
+        needs: r.needs ?? undefined,
+        answer: (JSON.parse(r.answers) as string[])[0] ?? "",
+        outcome: r.outcome ?? undefined,
+        lastDay: r.last_day ?? undefined,
+        lastAt: r.last_at ?? undefined,
+      }));
   }
 
   cardState(id: string): string | undefined {
@@ -368,14 +409,13 @@ export class Store {
     else this.db.prepare("DELETE FROM paused_topics WHERE topic = ?").run(topicKey(topic));
   }
 
-  /** The student passed the topic's mastery check: its cards leave the warm-up. Cards may carry a
+  /** The student passed the topic's mastery check. Its cards stay in review. Cards may carry a
    *  slightly different topic name than the check: a chat with only one card topic means that one. */
   setTopicMastered(topic: string, sessionId: string, now: number): void {
     const own = (this.db.prepare("SELECT DISTINCT topic FROM cards WHERE session_id = ?").all(sessionId) as { topic: string }[]).map((r) => topicKey(r.topic));
     const names = new Set(own);
     const key = !names.has(topicKey(topic)) && names.size === 1 ? own[0]! : topicKey(topic);
     this.db.prepare("INSERT OR REPLACE INTO mastered_topics (topic, mastered_at) VALUES (?, ?)").run(key, now);
-    this.setTopicPaused(key, true, now);
   }
 
   masteredTopics(): Record<string, number> {

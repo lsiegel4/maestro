@@ -46,6 +46,9 @@ export const OUTCOME_RATING: Record<ReviewOutcome, ReviewRating> = { got: 3, nud
 /** Ideas in one sitting: about four minutes of thinking and typing. */
 export const REVIEW_BATCH = 3;
 
+/** Days after an idea's first review when its first question comes back once more. */
+export const LOOK_BACK_DAYS = [7, 30, 90];
+
 export const MAX_ANSWER = 4000;
 
 export const MAX_FIELD = 500;

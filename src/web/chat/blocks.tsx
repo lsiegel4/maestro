@@ -143,7 +143,7 @@ export function VerdictCard({ messageId, index, isLast }: { messageId: string; i
           </li>
         ))}
       </ul>
-      {v.mastered && <p className="mb-muted">The topic is done. Its cards leave your warm-up, and you can bring them back anytime from Cards.</p>}
+      {v.mastered && <p className="mb-muted">The topic is done. Its ideas still come back now and then, so they stay with you.</p>}
       {missed > 0 && <p className="mb-muted">The topic stays open. Once you've gone over {missed === 1 ? "this part, the next check asks only about it" : "these parts, the next check asks only about them"}.</p>}
       {v.mastered && (
         <div className="mb-actions ms-start">

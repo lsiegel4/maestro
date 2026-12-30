@@ -27,6 +27,16 @@ export function shortDate(ts: number, now: number = Date.now()): string {
   return then.toLocaleDateString("en-US", sameYear ? { month: "short", day: "numeric" } : { month: "short", day: "numeric", year: "numeric" });
 }
 
+/** How long ago, in words that fit "You, …": "3 days ago", "a week ago", "2 months ago". */
+export function agoTime(ts: number, now: number = Date.now()): string {
+  const days = Math.max(1, Math.round((now - ts) / DAY));
+  if (days < 7) return days === 1 ? "a day ago" : `${days} days ago`;
+  if (days < 11) return "a week ago";
+  if (days < 28) return `${Math.round(days / 7)} weeks ago`;
+  if (days < 46) return "a month ago";
+  return `${Math.round(days / 30)} months ago`;
+}
+
 /** Short future times for the review queue: "later today", "tomorrow", "in 3 days". */
 export function untilTime(ts: number, now: number = Date.now()): string {
   const startOf = (t: number) => {
